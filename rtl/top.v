@@ -33,6 +33,10 @@ module top #(
     parameter integer ROM_DEPTH = 8192,       // ROM words (synth variant: small)
     parameter integer LINES_I = 1024,         // I$ lines (synth variant: 64)
     parameter integer LINES_D = 1024,         // D$ lines (synth variant: 64)
+    parameter integer TLB_L1W = 4,            // TLB ways (synth variant: 2/2)
+    parameter integer TLB_L2W = 8,
+    parameter integer TLB_L1S = 4,            // TLB sets (synth variant: 2/8)
+    parameter integer TLB_L2S = 32,
     parameter UART_CLK = 25_000_000,
     parameter UART_BAUD = 115_200
 )(
@@ -56,7 +60,7 @@ module top #(
     reg [15:0] por_cnt = 16'd0;
     reg [2:0]  key_sync = 3'b111;
     always @(posedge clk_i) begin
-        if (!&por_cnt) por_cnt <= por_cnt + 16'd1;
+        if (!(&por_cnt)) por_cnt <= por_cnt + 16'd1;
         key_sync <= {key_sync[1:0], key_i};
     end
     wire rst = ~(&por_cnt) | ~key_sync[2];   // active-high, synced to clk_i
@@ -80,7 +84,9 @@ module top #(
         .ROM_DEPTH(ROM_DEPTH), .ROM_HEX(ROM_HEX),
         .UART_CLK(UART_CLK), .UART_BAUD(UART_BAUD),
         .CLK_HZ(UART_CLK), .DRAM_SDRAM(1),
-        .LINES_I(LINES_I), .LINES_D(LINES_D)
+        .LINES_I(LINES_I), .LINES_D(LINES_D),
+        .TLB_L1W(TLB_L1W), .TLB_L2W(TLB_L2W),
+        .TLB_L1S(TLB_L1S), .TLB_L2S(TLB_L2S)
     ) soc0 (
         .clk(clk_i), .rst(rst),
         .uart_rxd(uart_rxd), .uart_txd(uart_txd),

@@ -47,7 +47,11 @@ module soc #(
     parameter CLK_HZ     = 25_000_000,  // sysclk frequency (wb_sdram timing)
     parameter DRAM_SDRAM = `DRAM_SDRAM_DEFAULT, // 0: wb_ram (sim); 1: wb_sdram (board/synth)
     parameter integer LINES_I = 1024, // I$ lines
-    parameter integer LINES_D = 1024  // D$ lines
+    parameter integer LINES_D = 1024, // D$ lines
+    parameter integer TLB_L1W = 4,    // TLB geometry (board variant 2w/2s,
+    parameter integer TLB_L2W = 8,    //  8s L2; defaults = sim 4/8 ways)
+    parameter integer TLB_L1S = 4,
+    parameter integer TLB_L2S = 32
 )(
     input clk, rst,
     input  uart_rxd,
@@ -75,7 +79,9 @@ module soc #(
     wire [31:0] m0_dat, m1_dat, m2_dat;
     wire        meip, seip;
 
-    core #(.LINES_I(LINES_I), .LINES_D(LINES_D)) core0 (
+    core #(.LINES_I(LINES_I), .LINES_D(LINES_D),
+          .TLB_L1W(TLB_L1W), .TLB_L2W(TLB_L2W),
+          .TLB_L1S(TLB_L1S), .TLB_L2S(TLB_L2S)) core0 (
         .clk(clk), .rst(rst),
         .meip(meip), .seip(seip),
         .m0_stb(m0_stb), .m0_sel(m0_sel), .m0_adr(m0_adr), .m0_we(m0_we),

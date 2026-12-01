@@ -34,10 +34,11 @@
 //     faults in S. U-mode: needs U=1. A/D (Svade fault scheme): A=0 fault;
 //     store/AMO with D=0 fault. (No hardware A/D update.)
 // TLB (per instance):
-//   L1 16e = 4 sets x 4 ways:  4K: set VA[13:12] tag VA[31:14]
-//                              4M: set VA[21:20] tag VA[31:22]
-//   L2 256e = 32 sets x 8 ways: 4K: set VA[16:12] tag VA[31:17]
-//                              4M: set VA[22:20] tag VA[31:22]
+//   L1 16e = L1S sets x L1W ways (dflt 4x4): 4K: set VA[11+SB1:12]
+//          tag VA[31:12+SB1]; 4M: set VA[21:20] tag VA[31:22] (tag[9:0])
+//   L2 256e = L2S sets x L2W ways (dflt 32x8): 4K: set VA[11+SB2:12]
+//          tag VA[31:12+SB2]; 4M: set {pad,VA[22:20]} tag VA[31:22]
+//   (default geometry: the exact bit layouts of the fixed-sets original)
 //   entry: v tag sz g asid[8:0] pa12=PA[31:12] r w x u a d
 //   match: entry.g==1 || entry.asid==satp.asid (asid = SATP_I[30:22])
 //   GRANT_I/WANT_O/BUSY_O: walk-start handshake with the core's m2 arbiter
@@ -62,7 +63,23 @@
 //   hit/Bare DONE on REQ+1; 4M DONE on L1-ACK+1; 4K DONE on L0-ACK+1.
 `default_nettype none
 
-module mmu (
+module mmu #(
+    // TLB geometry: sets and ways parameterized (powers of two; index
+    // layout {set, way}). Defaults = design.md sec.7 sim geometry
+    // (L1 4s x 4w, L2 32s x 8w); synth variant 2s/8s x 2w. Set counts
+    // derive SB1/SB2; all set/tag selects below are SB-derived so the
+    // default geometry is bit-identical to the fixed-sets original.
+    parameter integer L1S = 4,
+    parameter integer L2S = 32,
+    parameter integer L1W = 4,
+    parameter integer L2W = 8,
+    parameter integer SB1 = $clog2(L1S),
+    parameter integer SB2 = $clog2(L2S),
+    parameter integer WB1 = $clog2(L1W),
+    parameter integer WB2 = $clog2(L2W),
+    parameter integer E1  = L1S * L1W,
+    parameter integer E2  = L2S * L2W
+) (
     input clk, rst,
     input        REQ_I,
     input  [31:0] VA_I,
@@ -89,25 +106,25 @@ module mmu (
 );
 
     // ------------------------------------------------------------- TLB state
-    reg        l1_v   [0:15];
-    reg  [17:0] l1_tag [0:15];
-    reg        l1_sz  [0:15];
-    reg        l1_g   [0:15];
-    reg  [8:0]  l1_asid [0:15];
-    reg  [19:0] l1_pa12 [0:15];
-    reg        l1_r [0:15], l1_w [0:15], l1_x [0:15], l1_u [0:15];
-    reg        l1_a [0:15], l1_d [0:15];
-    reg  [3:0]  l1_st  [0:15];
+    reg        l1_v   [0:E1-1];
+    reg  [19-SB1:0] l1_tag [0:E1-1];
+    reg        l1_sz  [0:E1-1];
+    reg        l1_g   [0:E1-1];
+    reg  [8:0]  l1_asid [0:E1-1];
+    reg  [19:0] l1_pa12 [0:E1-1];
+    reg        l1_r [0:E1-1], l1_w [0:E1-1], l1_x [0:E1-1], l1_u [0:E1-1];
+    reg        l1_a [0:E1-1], l1_d [0:E1-1];
+    reg  [3:0]  l1_st  [0:E1-1];
 
-    reg        l2_v   [0:255];
-    reg  [14:0] l2_tag [0:255];
-    reg        l2_sz  [0:255];
-    reg        l2_g   [0:255];
-    reg  [8:0]  l2_asid [0:255];
-    reg  [19:0] l2_pa12 [0:255];
-    reg        l2_r [0:255], l2_w [0:255], l2_x [0:255], l2_u [0:255];
-    reg        l2_a [0:255], l2_d [0:255];
-    reg  [3:0]  l2_st  [0:255];
+    reg        l2_v   [0:E2-1];
+    reg  [19-SB2:0] l2_tag [0:E2-1];
+    reg        l2_sz  [0:E2-1];
+    reg        l2_g   [0:E2-1];
+    reg  [8:0]  l2_asid [0:E2-1];
+    reg  [19:0] l2_pa12 [0:E2-1];
+    reg        l2_r [0:E2-1], l2_w [0:E2-1], l2_x [0:E2-1], l2_u [0:E2-1];
+    reg        l2_a [0:E2-1], l2_d [0:E2-1];
+    reg  [3:0]  l2_st  [0:E2-1];
 
     reg [3:0] lru;
 
@@ -147,78 +164,74 @@ module mmu (
     endfunction
 
     // ------------------------------------------------------------- lookup
-    wire [1:0]  lk1s0 = VA_I[13:12];
-    wire [1:0]  lk1s1 = VA_I[21:20];
-    wire [4:0]  lk2s0 = VA_I[16:12];
-    wire [4:0]  lk2s1 = {2'b00, VA_I[22:20]};
-    wire [17:0] lk1t0 = VA_I[31:14];
+    wire [SB1-1:0] lk1s0 = VA_I[11+SB1 -: SB1];   // dflt VA[13:12]
+    wire [SB1-1:0] lk1s1 = VA_I[21   -: SB1];     // dflt VA[21:20]
+    wire [SB2-1:0] lk2s0 = VA_I[11+SB2 -: SB2];   // dflt VA[16:12]
+    wire [SB2-1:0] lk2s1 = (SB2 > 3) ? { {(SB2-3){1'b0}}, VA_I[22:20] }
+                                     : VA_I[21 -: SB2];  // dflt {2'b0,VA[22:20]}
+    wire [19-SB1:0] lk1t0 = VA_I[31 -: 20-SB1];   // dflt VA[31:14]
     wire [9:0]  lk1t1 = VA_I[31:22];
-    wire [14:0] lk2t0 = VA_I[31:17];
+    wire [19-SB2:0] lk2t0 = VA_I[31 -: 20-SB2];   // dflt VA[31:17]
     wire [9:0]  lk2t1 = VA_I[31:22];
     wire [8:0]  lk_asid = SATP_I[30:22];
 
     reg        m1a, m1b, m2a, m2b;   // class matches
-    reg  [3:0] e1a, e1b;              // L1 matched entry idx (4K / 4M)
-    reg  [7:0] e2a, e2b;              // L2 matched entry idx (4K / 4M)
+    reg        h_hit, h_sz;
+    reg  [19:0] h_pa12;
+    reg        h_r, h_w, h_x, h_u, h_a, h_d;
+    // Way-loop lookup (session-28 rewrite): the index {set, WAY-CONSTANT}
+    // makes every array read elaborate to an (E/W):1 mux over the SET bits
+    // only. The old form {set, WB'0} + j defeated that narrowing: each of
+    // the 16 predicate reads became a full 256:1 per bit (~29.5k LUT4 per
+    // mmu instance -- twice the LFE5U-25K budget for two instances).
+    // Payload is read INSIDE the same loop, weakest class first so a
+    // stronger class OVERWRITES: identical to the old {index regs + priority
+    // mux}, including last-matching-way-wins within a class.
     integer   j;
+    reg [SB1+WB1-1:0] ix1a, ix1b;
+    reg [SB2+WB2-1:0] ix2a, ix2b;
     always @(*) begin
         m1a = 0; m1b = 0; m2a = 0; m2b = 0;
-        e1a = 0; e1b = 0; e2a = 0; e2b = 0;
-        for (j = 0; j < 4; j = j + 1) begin
-            if (l1_v[{lk1s0, 2'b00} + j] && l1_sz[{lk1s0, 2'b00} + j] == 1'b0 &&
-                l1_tag[{lk1s0, 2'b00} + j] == lk1t0 &&
-                (l1_g[{lk1s0, 2'b00} + j] ||
-                 l1_asid[{lk1s0, 2'b00} + j] == lk_asid)) begin
-                m1a = 1; e1a = {lk1s0, 2'b00} + j;
+        h_hit = 0; h_sz = 0; h_pa12 = 0;
+        h_r = 0; h_w = 0; h_x = 0; h_u = 0; h_a = 0; h_d = 0;
+        for (j = 0; j < L2W; j = j + 1) begin
+            ix2b = {lk2s1, j[WB2-1:0]};
+            if (l2_v[ix2b] && l2_sz[ix2b] == 1'b1 &&
+                l2_tag[ix2b][9:0] == lk2t1 &&
+                (l2_g[ix2b] || l2_asid[ix2b] == lk_asid)) begin
+                m2b = 1; h_hit = 1; h_sz = 1; h_pa12 = l2_pa12[ix2b];
+                h_r = l2_r[ix2b]; h_w = l2_w[ix2b]; h_x = l2_x[ix2b];
+                h_u = l2_u[ix2b]; h_a = l2_a[ix2b]; h_d = l2_d[ix2b];
             end
-            if (l1_v[{lk1s1, 2'b00} + j] && l1_sz[{lk1s1, 2'b00} + j] == 1'b1 &&
-                l1_tag[{lk1s1, 2'b00} + j][9:0] == lk1t1 &&
-                (l1_g[{lk1s1, 2'b00} + j] ||
-                 l1_asid[{lk1s1, 2'b00} + j] == lk_asid)) begin
-                m1b = 1; e1b = {lk1s1, 2'b00} + j;
+            ix2a = {lk2s0, j[WB2-1:0]};
+            if (l2_v[ix2a] && l2_sz[ix2a] == 1'b0 &&
+                l2_tag[ix2a] == lk2t0 &&
+                (l2_g[ix2a] || l2_asid[ix2a] == lk_asid)) begin
+                m2a = 1; h_hit = 1; h_sz = 0; h_pa12 = l2_pa12[ix2a];
+                h_r = l2_r[ix2a]; h_w = l2_w[ix2a]; h_x = l2_x[ix2a];
+                h_u = l2_u[ix2a]; h_a = l2_a[ix2a]; h_d = l2_d[ix2a];
             end
         end
-        for (j = 0; j < 8; j = j + 1) begin
-            if (l2_v[{lk2s0, 3'b000} + j] && l2_sz[{lk2s0, 3'b000} + j] == 1'b0 &&
-                l2_tag[{lk2s0, 3'b000} + j] == lk2t0 &&
-                (l2_g[{lk2s0, 3'b000} + j] ||
-                 l2_asid[{lk2s0, 3'b000} + j] == lk_asid)) begin
-                m2a = 1; e2a = {lk2s0, 3'b000} + j;
+        for (j = 0; j < L1W; j = j + 1) begin
+            ix1b = {lk1s1, j[WB1-1:0]};
+            if (l1_v[ix1b] && l1_sz[ix1b] == 1'b1 &&
+                l1_tag[ix1b][9:0] == lk1t1 &&
+                (l1_g[ix1b] || l1_asid[ix1b] == lk_asid)) begin
+                m1b = 1; h_hit = 1; h_sz = 1; h_pa12 = l1_pa12[ix1b];
+                h_r = l1_r[ix1b]; h_w = l1_w[ix1b]; h_x = l1_x[ix1b];
+                h_u = l1_u[ix1b]; h_a = l1_a[ix1b]; h_d = l1_d[ix1b];
             end
-            if (l2_v[{lk2s1, 3'b000} + j] && l2_sz[{lk2s1, 3'b000} + j] == 1'b1 &&
-                l2_tag[{lk2s1, 3'b000} + j][9:0] == lk2t1 &&
-                (l2_g[{lk2s1, 3'b000} + j] ||
-                 l2_asid[{lk2s1, 3'b000} + j] == lk_asid)) begin
-                m2b = 1; e2b = {lk2s1, 3'b000} + j;
+            ix1a = {lk1s0, j[WB1-1:0]};
+            if (l1_v[ix1a] && l1_sz[ix1a] == 1'b0 &&
+                l1_tag[ix1a] == lk1t0 &&
+                (l1_g[ix1a] || l1_asid[ix1a] == lk_asid)) begin
+                m1a = 1; h_hit = 1; h_sz = 0; h_pa12 = l1_pa12[ix1a];
+                h_r = l1_r[ix1a]; h_w = l1_w[ix1a]; h_x = l1_x[ix1a];
+                h_u = l1_u[ix1a]; h_a = l1_a[ix1a]; h_d = l1_d[ix1a];
             end
         end
     end
 
-    // hit fields (priority: L1-4K > L1-4M > L2-4K > L2-4M)
-    reg        h_hit, h_sz;
-    reg  [19:0] h_pa12;
-    reg        h_r, h_w, h_x, h_u, h_a, h_d;
-    always @(*) begin
-        h_hit = 0; h_sz = 0; h_pa12 = 0;
-        h_r = 0; h_w = 0; h_x = 0; h_u = 0; h_a = 0; h_d = 0;
-        if (m1a) begin
-            h_hit = 1; h_sz = 0; h_pa12 = l1_pa12[e1a];
-            h_r = l1_r[e1a]; h_w = l1_w[e1a]; h_x = l1_x[e1a];
-            h_u = l1_u[e1a]; h_a = l1_a[e1a]; h_d = l1_d[e1a];
-        end else if (m1b) begin
-            h_hit = 1; h_sz = 1; h_pa12 = l1_pa12[e1b];
-            h_r = l1_r[e1b]; h_w = l1_w[e1b]; h_x = l1_x[e1b];
-            h_u = l1_u[e1b]; h_a = l1_a[e1b]; h_d = l1_d[e1b];
-        end else if (m2a) begin
-            h_hit = 1; h_sz = 0; h_pa12 = l2_pa12[e2a];
-            h_r = l2_r[e2a]; h_w = l2_w[e2a]; h_x = l2_x[e2a];
-            h_u = l2_u[e2a]; h_a = l2_a[e2a]; h_d = l2_d[e2a];
-        end else if (m2b) begin
-            h_hit = 1; h_sz = 1; h_pa12 = l2_pa12[e2b];
-            h_r = l2_r[e2b]; h_w = l2_w[e2b]; h_x = l2_x[e2b];
-            h_u = l2_u[e2b]; h_a = l2_a[e2b]; h_d = l2_d[e2b];
-        end
-    end
     // pa12 = PA[31:12] (20b). 4K: PA = {pa12, VA[11:0]}.
     // 4M: PA = {PA[31:22], VA[21:0]} = {pa12[19:10], VA[21:0]}.
     wire [31:0] pa_hit = h_sz ? {h_pa12[19:10], VA_I[21:0]} : {h_pa12, VA_I[11:0]};
@@ -298,44 +311,48 @@ module mmu (
     assign DONE_O = (st == S_RESP);
 
     // ------------------------------------------------------------- fill idx
-    wire [1:0]  f1s = frm_eff ? va_r[21:20] : va_r[13:12];
-    wire [4:0]  f2s = frm_eff ? {2'b00, va_r[22:20]} : va_r[16:12];
-    wire [17:0] f1t = frm_eff ? {8'b0, va_r[31:22]} : va_r[31:14];
-    wire [14:0] f2t = frm_eff ? {5'b0, va_r[31:22]} : va_r[31:17];
+    wire [SB1-1:0] f1s = frm_eff ? va_r[21   -: SB1] : va_r[11+SB1 -: SB1];
+    wire [SB2-1:0] f2s = frm_eff ? ((SB2 > 3) ? { {(SB2-3){1'b0}}, va_r[22:20] }
+                                              : va_r[21 -: SB2])
+                                 : va_r[11+SB2 -: SB2];
+    wire [19-SB1:0] f1t = frm_eff ? { {(10-SB1){1'b0}}, va_r[31:22] }
+                                  : va_r[31 -: 20-SB1];
+    wire [19-SB2:0] f2t = frm_eff ? { {(10-SB2){1'b0}}, va_r[31:22] }
+                                  : va_r[31 -: 20-SB2];
     // victim way: an INVALID way first (lowest index), else min stamp. Stale
     // stamps on invalidated ways must never make a fill evict a VALID entry
     // while the set has spare capacity (raw min-stamp alone mis-picks when
     // the 4-bit counter wraps vs pre-sfence stamps -- found by t04 chk42).
-    reg  [1:0]  fw1;
+    reg  [WB1-1:0] fw1;
     reg         iv1;
     integer     k1;
     always @(*) begin
-        fw1 = 2'd0; iv1 = 1'b0;
-        for (k1 = 0; k1 < 4; k1 = k1 + 1)
-            if (!iv1 && !l1_v[{f1s, 2'b00} + k1]) begin
-                iv1 = 1'b1; fw1 = k1[1:0];
+        fw1 = {WB1{1'b0}}; iv1 = 1'b0;
+        for (k1 = 0; k1 < L1W; k1 = k1 + 1)
+            if (!iv1 && !l1_v[{f1s, k1[WB1-1:0]}]) begin
+                iv1 = 1'b1; fw1 = k1[WB1-1:0];
             end
         if (!iv1)
-            for (k1 = 1; k1 < 4; k1 = k1 + 1)
-                if (l1_st[{f1s, 2'b00} + k1] < l1_st[{f1s, 2'b00} + 2'd0])
-                    fw1 = k1[1:0];
+            for (k1 = 1; k1 < L1W; k1 = k1 + 1)
+                if (l1_st[{f1s, k1[WB1-1:0]}] < l1_st[{f1s, {WB1{1'b0}}}])
+                    fw1 = k1[WB1-1:0];
     end
-    reg  [2:0]  fw2;
+    reg  [WB2-1:0] fw2;
     reg         iv2;
     integer     k2;
     always @(*) begin
-        fw2 = 3'd0; iv2 = 1'b0;
-        for (k2 = 0; k2 < 8; k2 = k2 + 1)
-            if (!iv2 && !l2_v[{f2s, 3'b000} + k2]) begin
-                iv2 = 1'b1; fw2 = k2[2:0];
+        fw2 = {WB2{1'b0}}; iv2 = 1'b0;
+        for (k2 = 0; k2 < L2W; k2 = k2 + 1)
+            if (!iv2 && !l2_v[{f2s, k2[WB2-1:0]}]) begin
+                iv2 = 1'b1; fw2 = k2[WB2-1:0];
             end
         if (!iv2)
-            for (k2 = 1; k2 < 8; k2 = k2 + 1)
-                if (l2_st[{f2s, 3'b000} + k2] < l2_st[{f2s, 3'b000} + 2'd0])
-                    fw2 = k2[2:0];
+            for (k2 = 1; k2 < L2W; k2 = k2 + 1)
+                if (l2_st[{f2s, k2[WB2-1:0]}] < l2_st[{f2s, {WB2{1'b0}}}])
+                    fw2 = k2[WB2-1:0];
     end
-    wire [3:0] fe1 = {f1s, fw1};
-    wire [7:0] fe2 = {f2s, fw2};
+    wire [SB1+WB1-1:0] fe1 = {f1s, fw1};
+    wire [SB2+WB2-1:0] fe2 = {f2s, fw2};
     // fill only on a structurally-valid LEAF PTE (4M in W1W, 4K in W2W)
     wire do_fill = fl_ok_i &&
                    (((st == S_W1W) && ACK_I && w1_leaf) ||
@@ -378,9 +395,9 @@ module mmu (
             sf_p <= 1'b0;
             pend <= 1'b0;
             lru <= 4'd0;
-            for (i = 0; i < 16; i = i + 1)
+            for (i = 0; i < E1; i = i + 1)
                 l1_v[i] <= 1'b0;
-            for (i = 0; i < 256; i = i + 1)
+            for (i = 0; i < E2; i = i + 1)
                 l2_v[i] <= 1'b0;
         end else begin
             // sf pending: latch while walking; clear at walk end / idle
@@ -501,35 +518,48 @@ module mmu (
             // sfence flush: after fill above, so a pending/direct sfence
             // beats an in-flight walk's fill (spec: speculative walks must
             // not create entries the sfence invalidates)
-            for (i = 0; i < 16; i = i + 1) begin
+            // sfence flush: 4K predicate split per the same algebra
+            // ({tag,setbits(i)} == va[31:12] <=> i/L#W == va[set] &&
+            // tag == va[tag]) -- way-count independent, constant-
+            // folded over the unrolled index. 4M keeps the original
+            // set-agnostic tag[9:0] compare (documented over-flush).
+            for (i = 0; i < E1; i = i + 1) begin
                 if (sfa_cls == 2'b01 ||
                     (sfa_cls == 2'b10 && !l1_g[i] && l1_asid[i] == sfa_asid) ||
                     (sfa_cls == 2'b11 &&
                      ((l1_sz[i] == 1'b0 &&
-                       {l1_tag[i], i[3:2]} == sfa_va[31:12]) ||
+                       i / L1W == sfa_va[11+SB1 -: SB1] &&
+                       l1_tag[i] == sfa_va[31 -: 20-SB1]) ||
                       (l1_sz[i] == 1'b1 && l1_tag[i][9:0] == sfa_va[31:22]))))
                     l1_v[i] <= 1'b0;
+            end
+            for (i = 0; i < E1; i = i + 1) begin
                 if (sfb_cls == 2'b01 ||
                     (sfb_cls == 2'b10 && !l1_g[i] && l1_asid[i] == sfb_asid) ||
                     (sfb_cls == 2'b11 &&
                      ((l1_sz[i] == 1'b0 &&
-                       {l1_tag[i], i[3:2]} == sfb_va[31:12]) ||
+                       i / L1W == sfb_va[11+SB1 -: SB1] &&
+                       l1_tag[i] == sfb_va[31 -: 20-SB1]) ||
                       (l1_sz[i] == 1'b1 && l1_tag[i][9:0] == sfb_va[31:22]))))
                     l1_v[i] <= 1'b0;
             end
-            for (i = 0; i < 256; i = i + 1) begin
+            for (i = 0; i < E2; i = i + 1) begin
                 if (sfa_cls == 2'b01 ||
                     (sfa_cls == 2'b10 && !l2_g[i] && l2_asid[i] == sfa_asid) ||
                     (sfa_cls == 2'b11 &&
                      ((l2_sz[i] == 1'b0 &&
-                       {l2_tag[i], i[7:3]} == sfa_va[31:12]) ||
+                       i / L2W == sfa_va[11+SB2 -: SB2] &&
+                       l2_tag[i] == sfa_va[31 -: 20-SB2]) ||
                       (l2_sz[i] == 1'b1 && l2_tag[i][9:0] == sfa_va[31:22]))))
                     l2_v[i] <= 1'b0;
+            end
+            for (i = 0; i < E2; i = i + 1) begin
                 if (sfb_cls == 2'b01 ||
                     (sfb_cls == 2'b10 && !l2_g[i] && l2_asid[i] == sfb_asid) ||
                     (sfb_cls == 2'b11 &&
                      ((l2_sz[i] == 1'b0 &&
-                       {l2_tag[i], i[7:3]} == sfb_va[31:12]) ||
+                       i / L2W == sfb_va[11+SB2 -: SB2] &&
+                       l2_tag[i] == sfb_va[31 -: 20-SB2]) ||
                       (l2_sz[i] == 1'b1 && l2_tag[i][9:0] == sfb_va[31:22]))))
                     l2_v[i] <= 1'b0;
             end

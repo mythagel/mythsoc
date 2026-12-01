@@ -32,7 +32,7 @@ uint32_t _sav_s[16]      __attribute__((aligned(16)));
 
 static void tx(uint8_t c)
 {
-    while (!(rd32(U_LSR) & 0x20u))     // wait TEMT (t05 lesson: THR writes
+    while (!(rd8(U_LSR) & 0x20u))     // wait TEMT (t05 lesson: THR writes
         ;                              // while busy are dropped by the RTL)
     wr8(U_RBR, (uint32_t)c);
 }
@@ -77,7 +77,7 @@ int main(void)
             put_hex(beats);
             tx('\n');
         }
-        while (rd32(U_LSR) & 0x1u)     // drain RX -> echo
-            tx((uint8_t)(rd32(U_RBR) & 0xFFu));
+        while (rd8(U_LSR) & 0x1u)     // drain RX -> echo
+            tx((uint8_t)rd8(U_RBR));
     }
 }

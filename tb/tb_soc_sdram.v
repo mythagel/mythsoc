@@ -32,6 +32,16 @@ module tb_soc_sdram;
     reg rst = 1;
 
     // ------------------------------------------------------------ SoC (board
+    // BOARDGEOM = the synthesis-variant geometry (Makefile synth chparams:
+    // ROM 1024w, 64-line caches, 2/2-way TLBs) -> this bench is the
+    // end-to-end gate for exactly what lands on the FPGA (make board_sim).
+`ifdef BOARDGEOM
+    localparam integer G_ROM = 1024, G_LN = 64, G_L1W = 2, G_L2W = 2,
+                          G_L1S = 2, G_L2S = 8;
+`else
+    localparam integer G_ROM = 8192, G_LN = 1024, G_L1W = 4, G_L2W = 8,
+                          G_L1S = 4, G_L2S = 32;
+`endif
     wire [1:0]  ba;
     wire [12:0] sa;
     wire        ras_n, cas_n, we_n, cs_n, cke, dq_oe;
@@ -39,9 +49,12 @@ module tb_soc_sdram;
     wire [31:0] dq_o, dq_i;
     wire        txd;
 
-    soc #(.ROM_DEPTH(8192), .ROM_HEX(`ROM_HEX),
+    soc #(.ROM_DEPTH(G_ROM), .ROM_HEX(`ROM_HEX),
           .UART_CLK(100), .UART_BAUD(20),
-          .CLK_HZ(25000000), .DRAM_SDRAM(1)) dut (
+          .CLK_HZ(25000000), .DRAM_SDRAM(1),
+          .LINES_I(G_LN), .LINES_D(G_LN),
+          .TLB_L1W(G_L1W), .TLB_L2W(G_L2W),
+          .TLB_L1S(G_L1S), .TLB_L2S(G_L2S)) dut (
         .clk(clk), .rst(rst),
         .uart_rxd(1'b1), .uart_txd(txd),
         .sd_ba_o(ba), .sd_a_o(sa),

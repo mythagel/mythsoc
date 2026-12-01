@@ -24,7 +24,11 @@
 
 module core #(
     parameter integer LINES_I = 1024,   // I$ lines (synth variant shrinks)
-    parameter integer LINES_D = 1024    // D$ lines
+    parameter integer LINES_D = 1024,   // D$ lines
+    parameter integer TLB_L1W = 4,      // TLB ways (synth variant shrinks;
+    parameter integer TLB_L2W = 8,      // mmu.v: sets too now)
+    parameter integer TLB_L1S = 4,      // TLB L1 sets (synth variant 2)
+    parameter integer TLB_L2S = 32      // TLB L2 sets (synth variant 8)
 ) (
     input clk, rst,
     // interrupt pending (C6; unused now)
@@ -286,7 +290,7 @@ module core #(
     wire       mmi_stb, mmi_we;
     wire [3:0] mmi_sel;
     wire [31:0] mmi_adr;
-    mmu mmu_i (
+    mmu #(.L1W(TLB_L1W), .L2W(TLB_L2W), .L1S(TLB_L1S), .L2S(TLB_L2S)) mmu_i (
         .clk(clk), .rst(rst),
         .REQ_I(req_mmu), .VA_I(sf_now ? exma_res : fpc),
         .ACC_I(2'b00), .MODE_I(mmu_mode),
@@ -311,7 +315,7 @@ module core #(
     wire       mmd_stb, mmd_we;
     wire [3:0] mmd_sel;
     wire [31:0] mmd_adr;
-    mmu mmu_d (
+    mmu #(.L1W(TLB_L1W), .L2W(TLB_L2W), .L1S(TLB_L1S), .L2S(TLB_L2S)) mmu_d (
         .clk(clk), .rst(rst),
         .REQ_I(req_md), .VA_I(sf_now ? exma_res : ex_addr),
         .ACC_I(idex_st ? 2'b10 : 2'b01), .MODE_I(mode_d),

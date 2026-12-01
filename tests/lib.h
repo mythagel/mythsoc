@@ -21,6 +21,7 @@ extern volatile uint32_t dram[];   // @0x80000000, linked first (scripts/link.ld
 static inline uint32_t rd32(uint32_t a) { return *(volatile uint32_t *)a; }
 static inline void     wr32(uint32_t a, uint32_t v) { *(volatile uint32_t *)a = v; }
 static inline void     wr8(uint32_t a, uint32_t v) { *(volatile uint8_t *)a = (uint8_t)v; }
+static inline uint32_t rd8(uint32_t a) { return *(volatile uint8_t *)a; }
 
 // CSR access (numeric csr; "memory" clobber = barrier -- ordering matters).
 static inline uint32_t csr_read(uint32_t c)

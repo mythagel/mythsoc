@@ -220,7 +220,6 @@ module u16550 #(
             if (STB_I) begin
                 ACK_O <= 1;
                 if (WE_I) begin
-                    if (reg0_wr) begin oe <= 0; fe <= 0; end
                     if (wr_ier) ier <= b_ier[1:0];
                     if (reg2_wr) fcr <= b_iir;
                     if (wr_lcr) lcr <= b_lcr;

@@ -18,7 +18,7 @@
 #                 (RUNS is baked via -DDRY_RUNS; make won't notice a changed
 #                 flag by itself -- `touch tests/dry1.c` to force the rebuild)
 #   PNR_FREQ=n    nextpnr target MHz for the hardware flow  (default 60)
-#   ROM_IMG=f     ROM hex synthesized into BRAM (default tb/t_fw_demo.hex;
+#   ROM_IMG=f     ROM hex synthesized into BRAM (default tb/t_fw_stub.hex;
 #                 test battery on hardware: ROM_IMG=tb/t_fw_t05.hex)
 #
 # Artifacts live where the TBs expect them (hardcoded paths in tb/*.v):
@@ -63,7 +63,7 @@ BIN2HEX   := tools/bin2hex.py
 FW_RANGES := tools/fw_ranges.py
 LDS       := scripts/link.lds
 
-TESTS := mmu l1_i l1_d wb_ic 16550 clint plic sdram core c8 t01 t02 t03 t04 t05 t06 t07 soc soc_sdram
+TESTS := mmu l1_i l1_d wb_ic 16550 clint plic sdram core c8 t01 t02 t03 t04 t05 t06 t07 soc soc_sdram board_sim
 IMAGES := tb/tb_core.hex tb/tb_core_exp.vh tb/tb_core_irq.vh \
           tb/tb_c8.hex tb/tb_c8_exp.vh \
           tb/t_fw_t01.hex tb/t_fw_t02.hex tb/t_fw_t03.hex tb/t_fw_t04.hex \
@@ -135,6 +135,14 @@ $(OUT)/soc_sdram.vvp: tb/tb_soc_sdram.v tb/sdram_model.v $(RTL) rtl/wb_sdram.v \
                       tb/sdram_params.vh | $(OUT)
 	$(IV) $(IVFLAGS) -s tb_soc_sdram -DROM_HEX='"tb/t_fw_t01.hex"' $^ -o $@
 
+# Board-geometry rehearsal: the EXACT synth variant (ROM 1024w, 64-line
+# caches, TLB 2w/2s + 2w/8s) running the board ROM image against the
+# sdram device model -- end-to-end gate for what lands on the FPGA.
+$(OUT)/board_sim.vvp: tb/tb_soc_sdram.v tb/sdram_model.v $(RTL) rtl/wb_sdram.v \
+                      tb/sdram_params.vh | $(OUT) $(ROM_IMG)
+	$(IV) $(IVFLAGS) -s tb_soc_sdram -DBOARDGEOM -DROM_HEX='"$(ROM_IMG)"' \
+	  $^ -o $@
+
 # tb_fw reads its ROM at sim start -> the hex is a RUN dep, not a build dep.
 $(OUT)/t01.vvp: tb/tb_fw.v $(RTL) | $(OUT)
 	$(IV) $(IVFLAGS) -s tb_fw -DROM_HEX='"tb/t_fw_t01.hex"' $^ -o $@
@@ -192,6 +200,8 @@ soc:   $(OUT)/soc.vvp tb/tb_soc_fw.hex
 	@$(call run,soc)
 soc_sdram: $(OUT)/soc_sdram.vvp tb/t_fw_t01.hex
 	@$(call run,soc_sdram)
+board_sim: $(OUT)/board_sim.vvp
+	@$(call run,board_sim)
 
 regress:
 	@fail=0; \
@@ -312,7 +322,7 @@ tb/t_fw_t05.hex: $(B)/c/t05.bin
 	  || { echo "RANGE-FAIL: fix SPANs in tests/t05_soc.c"; exit 1; }
 	@echo "built $@ ($$(wc -l < $@) words)"
 
-# board demo image (ROM default for `make bit`; NOT part of regress).
+# board demo image (interactive UART demo; build with ROM_IMG=tb/t_fw_demo.hex).
 $(B)/c/board_demo.elf: $(B)/c/e.o $(B)/c/board_demo.o $(B)/c/r.o
 	$(CC) $(RV) -nostdlib -T $(LDS) -e _start -o $@ $^
 	@$(call check_fw,$@)
@@ -321,6 +331,21 @@ $(B)/c/board_demo.bin: $(B)/c/board_demo.elf
 tb/t_fw_demo.hex: $(B)/c/board_demo.bin
 	@$(PY) $(BIN2HEX) $< $@
 	@$(call check_rom,$(B)/c/board_demo.bin)
+	@echo "built $@ ($$(wc -l < $@) words)"
+
+# board STUB image -- default ROM for synth/pnr/bit/board_sim: minimal boot
+# + SDRAM + CLINT gate that ends in the fw marker protocol (visible banner
+# on real hardware, R1-R3 checkable in sim). See tests/board_stub.c.
+$(B)/c/board_stub.o: tests/board_stub.c tests/lib.h | $(B)/c
+	$(CC) -c $(CFLAGS) -o $@ $<
+$(B)/c/board_stub.elf: $(B)/c/e.o $(B)/c/board_stub.o $(B)/c/r.o
+	$(CC) $(RV) -nostdlib -T $(LDS) -e _start -o $@ $^
+	@$(call check_fw,$@)
+$(B)/c/board_stub.bin: $(B)/c/board_stub.elf
+	$(OC) --only-section=.text --only-section=.data -O binary $< $@
+tb/t_fw_stub.hex: $(B)/c/board_stub.bin
+	@$(PY) $(BIN2HEX) $< $@
+	@$(call check_rom,$(B)/c/board_stub.bin)
 	@echo "built $@ ($$(wc -l < $@) words)"
 
 # Dhrystone flow (was scripts/dry_build.sh). $(OD) call-fidelity checks below
@@ -377,24 +402,32 @@ tb/tb_soc_fw.hex: $(B)/tb_soc_fw.bin
 # ideal 80. P&R optimizes toward PNR_FREQ; tools/fmax.py reports + gates.
 # Load (design.md sec.1): openFPGALoader --cable dirtyJtag (prog=SRAM,
 # flash=SPI, erases flash). board/openocd.cfg is the SVF fallback.
-PNR_FREQ ?= 60
+PNR_FREQ ?= 25
 LPF      := lpf/mythrv32-5a-75b-v82.lpf
-ROM_IMG  ?= tb/t_fw_demo.hex
+ROM_IMG  ?= tb/t_fw_stub.hex
 # Synthesis-variant geometry (FF budget on LFE5U-25F; see notes/synth.md).
 # Simulation keeps RTL defaults (8192-word ROM, 1024-line caches).
 ROM_DEPTH  ?= 1024        # ROM words; ROM_IMG must fit
 CACHE_LINES ?= 64         # L1 lines per cache (I and D)
+TLB_L1W  ?= 2             # TLB L1 ways (25K budget; see notes/synth.md)
+TLB_L2W  ?= 2             # TLB L2 ways
+TLB_L1S  ?= 2             # TLB L1 sets (hit mux depth = sets x payload)
+TLB_L2S  ?= 8             # TLB L2 sets
 
 lpfcheck:
 	$(PY) tools/lpf_check.py $(LPF) rtl/top.v
 
 synth: $(B)/top.json
 $(B)/top.json: $(BOARD_RTL) $(ROM_IMG) | $(B)
-	yosys -l $(B)/yosys.log -p "read_verilog -DDRAM_SDRAM_DEFAULT=1 $(BOARD_RTL); \
+	yosys -ql $(B)/yosys.log -p "read_verilog -DDRAM_SDRAM_DEFAULT=1 $(BOARD_RTL); \
 	  chparam -set ROM_HEX \"$(ROM_IMG)\" top; \
 	  chparam -set ROM_DEPTH $(ROM_DEPTH) top; \
 	  chparam -set LINES_I $(CACHE_LINES) top; \
 	  chparam -set LINES_D $(CACHE_LINES) top; \
+	  chparam -set TLB_L1W $(TLB_L1W) top; \
+	  chparam -set TLB_L2W $(TLB_L2W) top; \
+	  chparam -set TLB_L1S $(TLB_L1S) top; \
+	  chparam -set TLB_L2S $(TLB_L2S) top; \
 	  synth_ecp5 -top top -abc9 -json $@"
 	@if grep -q "wb_ram" $(B)/yosys.log; then \
 	  echo "GATE-FAIL: wb_ram present in the synth design"; exit 1; fi
@@ -407,11 +440,7 @@ $(B)/top.json: $(BOARD_RTL) $(ROM_IMG) | $(B)
 
 pnr: $(B)/top.config
 $(B)/top.config: $(B)/top.json $(LPF) | $(B)
-	nextpnr-ecp5 --25k --package CABGA256 --speed 6 --lpf $(LPF) \
-	  --json $(B)/top.json --textcfg $@ --freq $(PNR_FREQ) \
-	  --report $(B)/pnr.json > $(B)/pnr.log 2>&1 \
-	  || { echo "PNR-FAIL (see $(B)/pnr.log)"; tail -10 $(B)/pnr.log; exit 1; }
-	@echo "  pnr: $$(grep -m1 'Max frequency' $(B)/pnr.log)"
+	nextpnr-ecp5 --25k --package CABGA256 --speed 6 --lpf $(LPF) --json $(B)/top.json --textcfg $@ --freq $(PNR_FREQ) --report $(B)/pnr.json
 
 fmax: $(B)/top.config
 	@$(PY) tools/fmax.py $(B)/pnr.log $(B)/pnr.json
