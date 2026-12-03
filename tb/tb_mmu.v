@@ -32,8 +32,7 @@ module tb_mmu;
         .DONE_O(DONE), .PA_O(PAO), .FAULT_O(FAU), .CAUSE_O(CAU),
         .SF_I(SF), .SFASID_I(SFASID),
         .STB_O(STB), .SEL_O(), .ADR_O(ADRW), .WE_O(),
-        .ACK_I(ACKR), .DAT_I(DATO),
-        .GRANT_I(1'b1)   // single walker: always granted (no m2 contention)
+        .ACK_I(ACKR), .DAT_I(DATO)
     );
 
     always #10 clk = ~clk;

@@ -77,39 +77,39 @@ module tb_fw;
                 if (!rst) begin
                     if (dut.core0.req_mmu)
                         $display("MI-R %h a%0d m%0d as%0d satp=%h hit=%b",
-                                 dut.core0.mmu_i.VA_I[31:12],
-                                 dut.core0.mmu_i.ACC_I, dut.core0.mmu_i.MODE_I,
-                                 dut.core0.mmu_i.SATP_I[30:22],
-                                 dut.core0.mmu_i.SATP_I, dut.core0.mmu_i.h_hit);
-                    if (dut.core0.mmu_i.DONE_O)
+                                 dut.core0.mmu0.VA_I[31:12],
+                                 dut.core0.mmu0.ACC_I, dut.core0.mmu0.MODE_I,
+                                 dut.core0.mmu0.SATP_I[30:22],
+                                 dut.core0.mmu0.SATP_I, dut.core0.mmu0.h_hit);
+                    if (dut.core0.mmu0.DONE_O)
                         $display("MI-D %h fau=%b c%0d fpc=%h",
-                                 dut.core0.mmu_i.PA_O,
-                                 dut.core0.mmu_i.FAULT_O,
-                                 dut.core0.mmu_i.CAUSE_O, dut.core0.fpc);
+                                 dut.core0.mmu0.PA_O,
+                                 dut.core0.mmu0.FAULT_O,
+                                 dut.core0.mmu0.CAUSE_O, dut.core0.fpc);
                     if (dut.core0.req_md)
                         $display("MD-R %h a%0d m%0d as%0d satp=%h hit=%b pc=%h",
-                                 dut.core0.mmu_d.VA_I[31:12],
-                                 dut.core0.mmu_d.ACC_I, dut.core0.mmu_d.MODE_I,
-                                 dut.core0.mmu_d.SATP_I[30:22],
-                                 dut.core0.mmu_d.SATP_I, dut.core0.mmu_d.h_hit,
+                                 dut.core0.mmu0.VA_I[31:12],
+                                 dut.core0.mmu0.ACC_I, dut.core0.mmu0.MODE_I,
+                                 dut.core0.mmu0.SATP_I[30:22],
+                                 dut.core0.mmu0.SATP_I, dut.core0.mmu0.h_hit,
                                  dut.core0.idex_pc);
-                    if (dut.core0.mmu_d.DONE_O)
+                    if (dut.core0.mmu0.DONE_O)
                         $display("MD-D %h fau=%b c%0d",
-                                 dut.core0.mmu_d.PA_O,
-                                 dut.core0.mmu_d.FAULT_O,
-                                 dut.core0.mmu_d.CAUSE_O);
-                    if (dut.core0.mmu_i.do_fill)
+                                 dut.core0.mmu0.PA_O,
+                                 dut.core0.mmu0.FAULT_O,
+                                 dut.core0.mmu0.CAUSE_O);
+                    if (dut.core0.mmu0.do_fill)
                         $display("MFI l1i=%0d l2i=%0d tag=%h as=%0d pa=%h sz=%b g=%b",
-                                 dut.core0.mmu_i.fe1, dut.core0.mmu_i.fe2,
-                                 dut.core0.mmu_i.f1t, dut.core0.mmu_i.asid_r,
-                                 dut.core0.mmu_i.pa_i[31:12],
-                                 dut.core0.mmu_i.frm_eff, dut.core0.mmu_i.pi_g);
-                    if (dut.core0.mmu_d.do_fill)
+                                 dut.core0.mmu0.fe1, dut.core0.mmu0.fe2,
+                                 dut.core0.mmu0.f1t, dut.core0.mmu0.asid_r,
+                                 dut.core0.mmu0.pa_i[31:12],
+                                 dut.core0.mmu0.frm_eff, dut.core0.mmu0.pi_g);
+                    if (dut.core0.mmu0.do_fill)
                         $display("MFD l1i=%0d l2i=%0d tag=%h as=%0d pa=%h sz=%b g=%b",
-                                 dut.core0.mmu_d.fe1, dut.core0.mmu_d.fe2,
-                                 dut.core0.mmu_d.f1t, dut.core0.mmu_d.asid_r,
-                                 dut.core0.mmu_d.pa_i[31:12],
-                                 dut.core0.mmu_d.frm_eff, dut.core0.mmu_d.pi_g);
+                                 dut.core0.mmu0.fe1, dut.core0.mmu0.fe2,
+                                 dut.core0.mmu0.f1t, dut.core0.mmu0.asid_r,
+                                 dut.core0.mmu0.pa_i[31:12],
+                                 dut.core0.mmu0.frm_eff, dut.core0.mmu0.pi_g);
                     if (dut.core0.sf_now)
                         $display("SF cls=%0d fpc=%h", dut.core0.sf_typ,
                                  dut.core0.fpc);
@@ -139,11 +139,11 @@ module tb_fw;
                 $display("HB %0d fpc=%h exma_pc=%h st=%0d l1d_st=%0d m1stb=%b m1ack=%b",
                          hbn, dut.core0.fpc, dut.core0.exma_pc, dut.core0.stall,
                          dut.core0.l1d.st, dut.core0.m1_stb, dut.core0.m1_ack);
-                $display("   mio=%b pav=%b pavf=%b lio=%b dmio=%b dlio=%b fqc=%0d mmui_st=%0d mmui_req=%b mmui_done=%b",
+                $display("   mio=%b pav=%b pavf=%b lio=%b dmio=%b dlio=%b fqc=%0d mmu0_st=%0d mmu0_req=%b mmu0_done=%b",
                          dut.core0.mio, dut.core0.pav, dut.core0.pav_f,
                          dut.core0.lio, dut.core0.d_mio, dut.core0.d_lio,
-                         dut.core0.fq_c, dut.core0.mmu_i.st,
-                         dut.core0.mmu_i.REQ_I, dut.core0.mmu_i.DONE_O);
+                         dut.core0.fq_c, dut.core0.mmu0.st,
+                         dut.core0.mmu0.REQ_I, dut.core0.mmu0.DONE_O);
                 $display("   ifid_v=%b idex_v=%b exma_v=%b mawb_v=%b lu=%b stallif=%b div=%b pawait=%b mawait=%b l1i_st=%0d l1done=%b",
                          dut.core0.ifid_v, dut.core0.idex_v, dut.core0.exma_v,
                          dut.core0.mawb_v, dut.core0.lu_stall, dut.core0.stall_if,
@@ -195,12 +195,12 @@ module tb_fw;
                 x_xret [xk % XR]  = dut.core0.ma_xret;
                 x_redir[xk % XR]  = dut.core0.redirect;
                 x_fqc2 [xk % XR]  = |dut.core0.fq_c;
-                x_mst  [xk % XR]  = dut.core0.mmu_i.st;
+                x_mst  [xk % XR]  = dut.core0.mmu0.st;
                 x_lst  [xk % XR]  = dut.core0.l1i.st;
                 if (dut.core0.mio === 1'bx || dut.core0.pav === 1'bx ||
                     dut.core0.lio === 1'bx || dut.core0.req_mmu === 1'bx ||
                     dut.core0.mmu_done === 1'bx || dut.core0.l1_done === 1'bx ||
-                    dut.core0.sf_now === 1'bx || dut.core0.mmu_i.st === 3'bx ||
+                    dut.core0.sf_now === 1'bx || dut.core0.mmu0.st === 3'bx ||
                     dut.core0.l1i.st === 2'bx || dut.core0.fq_c === 3'bx ||
                     dut.core0.flush === 1'bx || dut.core0.stall === 1'bx ||
                     dut.core0.ma_xret === 1'bx || dut.core0.ma_trap === 1'bx) begin
@@ -228,39 +228,39 @@ module tb_fw;
     task tlbdump(input [255:0] side);
         begin
             for (td1 = 0; td1 < 16; td1 = td1 + 1)
-                if (side == "I" ? dut.core0.mmu_i.l1_v[td1]
-                                : dut.core0.mmu_d.l1_v[td1])
+                if (side == "I" ? dut.core0.mmu0.l1_v[td1]
+                                : dut.core0.mmu0.l1_v[td1])
                     $display("  %0s-L1 %0d tag=%h sz=%b g=%b as=%0d pa=%h st=%0d",
                              side, td1,
-                             side == "I" ? dut.core0.mmu_i.l1_tag[td1]
-                                         : dut.core0.mmu_d.l1_tag[td1],
-                             side == "I" ? dut.core0.mmu_i.l1_sz[td1]
-                                         : dut.core0.mmu_d.l1_sz[td1],
-                             side == "I" ? dut.core0.mmu_i.l1_g[td1]
-                                         : dut.core0.mmu_d.l1_g[td1],
-                             side == "I" ? dut.core0.mmu_i.l1_asid[td1]
-                                         : dut.core0.mmu_d.l1_asid[td1],
-                             side == "I" ? dut.core0.mmu_i.l1_pa12[td1]
-                                         : dut.core0.mmu_d.l1_pa12[td1],
-                             side == "I" ? dut.core0.mmu_i.l1_st[td1]
-                                         : dut.core0.mmu_d.l1_st[td1]);
+                             side == "I" ? dut.core0.mmu0.l1_tag[td1]
+                                         : dut.core0.mmu0.l1_tag[td1],
+                             side == "I" ? dut.core0.mmu0.l1_sz[td1]
+                                         : dut.core0.mmu0.l1_sz[td1],
+                             side == "I" ? dut.core0.mmu0.l1_g[td1]
+                                         : dut.core0.mmu0.l1_g[td1],
+                             side == "I" ? dut.core0.mmu0.l1_asid[td1]
+                                         : dut.core0.mmu0.l1_asid[td1],
+                             side == "I" ? dut.core0.mmu0.l1_pa12[td1]
+                                         : dut.core0.mmu0.l1_pa12[td1],
+                             side == "I" ? dut.core0.mmu0.l1_st[td1]
+                                         : dut.core0.mmu0.l1_st[td1]);
             for (td2 = 0; td2 < 256; td2 = td2 + 1)
-                if (side == "I" ? dut.core0.mmu_i.l2_v[td2]
-                                : dut.core0.mmu_d.l2_v[td2])
+                if (side == "I" ? dut.core0.mmu0.l2_v[td2]
+                                : dut.core0.mmu0.l2_v[td2])
                     $display("  %0s-L2 %0d tag=%h sz=%b g=%b as=%0d pa=%h st=%0d",
                              side, td2,
-                             side == "I" ? dut.core0.mmu_i.l2_tag[td2]
-                                         : dut.core0.mmu_d.l2_tag[td2],
-                             side == "I" ? dut.core0.mmu_i.l2_sz[td2]
-                                         : dut.core0.mmu_d.l2_sz[td2],
-                             side == "I" ? dut.core0.mmu_i.l2_g[td2]
-                                         : dut.core0.mmu_d.l2_g[td2],
-                             side == "I" ? dut.core0.mmu_i.l2_asid[td2]
-                                         : dut.core0.mmu_d.l2_asid[td2],
-                             side == "I" ? dut.core0.mmu_i.l2_pa12[td2]
-                                         : dut.core0.mmu_d.l2_pa12[td2],
-                             side == "I" ? dut.core0.mmu_i.l2_st[td2]
-                                         : dut.core0.mmu_d.l2_st[td2]);
+                             side == "I" ? dut.core0.mmu0.l2_tag[td2]
+                                         : dut.core0.mmu0.l2_tag[td2],
+                             side == "I" ? dut.core0.mmu0.l2_sz[td2]
+                                         : dut.core0.mmu0.l2_sz[td2],
+                             side == "I" ? dut.core0.mmu0.l2_g[td2]
+                                         : dut.core0.mmu0.l2_g[td2],
+                             side == "I" ? dut.core0.mmu0.l2_asid[td2]
+                                         : dut.core0.mmu0.l2_asid[td2],
+                             side == "I" ? dut.core0.mmu0.l2_pa12[td2]
+                                         : dut.core0.mmu0.l2_pa12[td2],
+                             side == "I" ? dut.core0.mmu0.l2_st[td2]
+                                         : dut.core0.mmu0.l2_st[td2]);
         end
     endtask
 
@@ -370,7 +370,7 @@ module tb_fw;
                              dut.core0.idex_pc, dut.core0.mode_d);
                 if (dut.core0.fresh_md)
                     $display("DM-MDDONE t=%h pa=%h pc=%h",
-                             dut.s3clint.mtime[31:0], dut.core0.mmd_pa,
+                             dut.s3clint.mtime[31:0], dut.core0.mmu_pa,
                              dut.core0.idex_pc);
                 if (dut.core0.l1d.DONE_O && dut.core0.l1d.DATA_O !== 32'h0)
                     $display("DM-L1DONE t=%h dat=%h",

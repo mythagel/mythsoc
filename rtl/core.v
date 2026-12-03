@@ -1,7 +1,7 @@
 // core -- mythrv32 RV32IM 5-stage in-order core (rtl/core.v)
 //
 // Increment C1 (notes/core.md): IF/ID/EX/MA/WB with the full fetch path
-// (mmu_i -> l1_i), straight-line RV32I ALU subset:
+// (mmu0 -> l1_i), straight-line RV32I ALU subset:
 //   ADD SUB SLL SLT SLTU XOR SRL SRA OR AND
 //   ADDI SLTI SLTIU XORI ORI ANDI SLLI SRLI SRAI  LUI AUIPC
 // Includes regfile (32x32, 2 read @ID + 2 write MA/WB, MA wins) and
@@ -100,8 +100,8 @@ module core #(
     // stall: freeze ID/EX/MA/WB + IF/ID (C8: load-use). flush: kill IF/ID and
     // in-flight fetch (C3 branches/traps). redirect: load fpc (C3).
     wire        div_stall;                 // iterative divide (C2)
-    // C4: EX holds a mem op until mmu_d PA is in hand; MA holds until the
-    // l1_d DONE (load data / store ack). Younger stages freeze with it.
+    // C4: EX holds a mem op until the shared mmu0 PA is in hand; MA holds
+    // until the l1_d DONE (load data / store ack). Younger stages freeze with it.
     wire        pa_wait, ma_wait;
     wire        stall = div_stall | pa_wait | ma_wait;
     // C8: d=1 load-use — consumer (at ID) depends on a load sitting in EX.
@@ -144,6 +144,12 @@ module core #(
     reg  [31:0] fpc;          // next VA to fetch
     reg         mio;          // mmu req in flight (response not consumed)
     reg         pav;          // PA_O held awaiting l1_i
+    reg  [31:0] pav_pa;       // SINGLE MMU: registered copy of the held PA.
+                              // PA_O is shared with the D stream, so a held
+                              // fetch translation must NOT depend on PA_O
+                              // stability (D may take the next 1-AHEAD edge).
+                              // Fresh DONE always stores PA_O here, so
+                              // pav always owns its own PA.
     reg         pav_f;        // C7: held translation FAULTED
     reg         lio;          // l1_i req in flight / DONE not consumed
     reg         d_mio;        // discard next mmu DONE (post-redirect residue)
@@ -169,7 +175,7 @@ module core #(
     wire        l1_done;
     wire [31:0] l1_data;
 
-    wire fresh_mmu = mmu_done && !(d_mio || flush);
+    wire fresh_mmu = mmu_done && mio && !(d_mio || flush);
     wire fresh_l1  = l1_done  && !(d_lio || flush);
     wire [31:0] pc_syn = pav ? pc_pav : pc_mmu;   // VA of the synthesized marker
     // C7: a FAULTED translation becomes a synthetic marker instruction (the
@@ -200,6 +206,10 @@ module core #(
     // syn fires.
     wire req_l1   = !flush && !syn && t_pa_v && !t_fault
                     && l1_free && space && !inval_p;
+    // SINGLE MMU PA mux: held pav reads its registered copy (PA_O may have
+    // been retaken by the D stream); a 1-AHEAD direct consumption reads the
+    // live PA_O (pav=0, fresh response this edge).
+    wire [31:0] pa_use = pav ? pav_pa : mmu_pa;
     // NB (t05): !inval_p gates req_mmu TOO. The pav 1-ahead scheme requires a
     // fresh response to be consumed by req_l1 on its arrival edge. With req_l1
     // held (INVAL pending) an ungated req_mmu issues the NEXT translation
@@ -218,7 +228,13 @@ module core #(
     // post-redirect request is silently dropped yet fpc advances -> HOLE in
     // the fetch stream (instruction never fetched). D-side req_md already
     // has the symmetric !d_md guard (C8); I-side was missing it.
+    // SINGLE-MMU merge: mmu_rdy (idle or DONE-edge 1-AHEAD window) and
+    // !req_md_g (D-priority for the one shared REQ port) replace the old
+    // per-side mmu_d instance's independence. A lost window costs fetch a
+    // retry from idle, never a dropped request: fpc advances ONLY with
+    // req_mmu, and mio sets ONLY on the gated (accepted) pulse.
     wire req_mmu  = !flush && !sf_now && !sf_h && !pav && !inval_p && !d_mio
+                    && mmu_rdy && !req_md_g
                     && (!mio || (fresh_mmu && l1_free && space
                                  && (!mmu_fault || syn)));
 
@@ -227,6 +243,7 @@ module core #(
             fpc    <= RESET_PC;
             mio    <= 1'b0;
             pav    <= 1'b0;
+            pav_pa <= 32'h0;
             pav_f  <= 1'b0;
             lio    <= 1'b0;
             inval_p<= 1'b0;
@@ -247,6 +264,7 @@ module core #(
             pav <= flush ? 1'b0 : ((req_l1 || syn) ? (fresh_mmu && pav)
                                                    : (pav || fresh_mmu));
             if (fresh_mmu && !((req_l1 || syn) && !pav)) pav_f <= mmu_fault;
+            if (fresh_mmu && !((req_l1 || syn) && !pav)) pav_pa <= mmu_pa;
             lio <= req_l1 ? 1'b1 : (l1_done ? 1'b0 : lio);
             // INVAL hold: asserted from the commit cycle until one cycle in
             // which l1_i is idle (lio=0 -> st==W_IDLE) -- the held INVAL_I is
@@ -282,74 +300,41 @@ module core #(
     end
 
     // ------------------------------------------------------------ sub-blocks
-    // I-side MMU: fetch (ACC=0), M-mode, satp=0 -> identity, no fault.
-    // m2 walk-arbiter: the two MMU walkers share the m2 read port, so their
-    // walk-starts are serialized (D-side priority). grant_* let a walker
-    // hold its latched miss (pend) until the other walker releases m2.
-    wire        grant_i, grant_d, mmi_want, mmd_want, mmi_busy, mmd_busy;
-    wire       mmi_stb, mmi_we;
-    wire [3:0] mmi_sel;
-    wire [31:0] mmi_adr;
-    mmu #(.L1W(TLB_L1W), .L2W(TLB_L2W), .L1S(TLB_L1S), .L2S(TLB_L2S)) mmu_i (
+    // SINGLE MMU (one instance, one shared REQ port, one TLB): real designs
+    // have one MMU per hart -- translation is access-agnostic; ACC_I only
+    // selects the permission check, the L1 caches absorb the port latency.
+    // The core arbitrates the port: D-side (load/store) priority, and REQ
+    // fires only in the accept window (mmu idle OR its DONE edge = the
+    // 1-AHEAD latch edge, mmu.v protocol). DONE_O is routed back by OWNER:
+    // fresh_mmu = DONE while mio, fresh_md = DONE while md_mio; the
+    // outstanding-flag invariant (at most one live request; d_mio/d_md
+    // cover post-flash residue) makes the owner unique. mmu_rdy + the PA
+    // clobber guard (gnt_d) live in the C7 section, after mode_d.
+    wire        mmu_req, mmu_rdy, gnt_d, req_md_g;
+    wire [31:0] mmu_va;
+    wire [1:0]  mmu_acc, mmu_md;
+    mmu #(.L1W(TLB_L1W), .L2W(TLB_L2W), .L1S(TLB_L1S), .L2S(TLB_L2S)) mmu0 (
         .clk(clk), .rst(rst),
-        .REQ_I(req_mmu), .VA_I(sf_now ? exma_res : fpc),
-        .ACC_I(2'b00), .MODE_I(mmu_mode),
+        .REQ_I(mmu_req), .VA_I(mmu_va),
+        .ACC_I(mmu_acc), .MODE_I(mmu_md),
         .SUM_I(mstatus[18]), .MXR_I(mstatus[19]), .SATP_I(satp_r),
         .DONE_O(mmu_done), .PA_O(mmu_pa),
         .FAULT_O(mmu_fault), .CAUSE_O(mmu_cause),
         .SF_I(sf_now ? sf_typ : 2'b00), .SFASID_I(exma_d[8:0]),
-        .STB_O(mmi_stb), .SEL_O(mmi_sel), .ADR_O(mmi_adr), .WE_O(mmi_we),
-        .ACK_I(m2_ack), .DAT_I(m2_dat),
-        .GRANT_I(grant_i), .WANT_O(mmi_want), .BUSY_O(mmi_busy)
+        // sole m2 master: drive the port directly (no mux, no arbiter)
+        .STB_O(m2_stb), .SEL_O(m2_sel), .ADR_O(m2_adr), .WE_O(m2_we),
+        .ACK_I(m2_ack), .DAT_I(m2_dat)
     );
 
-    // C4 nets (defined in the MA section; declared early for instances)
+    // C4 nets (defined in the MA/C4 section; declared early for the muxes)
     wire        req_md, req_ld;
     wire [31:0] ex_addr, load_rdata, store_wd, md_pa;
     wire [3:0]  store_sel;
 
-    // D-side MMU: load/store translation (M-mode Bare = identity).
-    wire       mmd_done, mmd_fault;
-    wire [31:0] mmd_pa;
-    wire [3:0]  mmd_cause;
-    wire       mmd_stb, mmd_we;
-    wire [3:0] mmd_sel;
-    wire [31:0] mmd_adr;
-    mmu #(.L1W(TLB_L1W), .L2W(TLB_L2W), .L1S(TLB_L1S), .L2S(TLB_L2S)) mmu_d (
-        .clk(clk), .rst(rst),
-        .REQ_I(req_md), .VA_I(sf_now ? exma_res : ex_addr),
-        .ACC_I(idex_st ? 2'b10 : 2'b01), .MODE_I(mode_d),
-        .SUM_I(mstatus[18]), .MXR_I(mstatus[19]), .SATP_I(satp_r),
-        .DONE_O(mmd_done), .PA_O(mmd_pa),
-        .FAULT_O(mmd_fault), .CAUSE_O(mmd_cause),
-        .SF_I(sf_now ? sf_typ : 2'b00), .SFASID_I(exma_d[8:0]),
-        .STB_O(mmd_stb), .SEL_O(mmd_sel), .ADR_O(mmd_adr), .WE_O(mmd_we),
-        .ACK_I(m2_ack), .DAT_I(m2_dat),
-        .GRANT_I(grant_d), .WANT_O(mmd_want), .BUSY_O(mmd_busy)
-    );
-
-    // m2 arbiter: both MMU walkers are WB-RO; D-side priority, grant follows
-    // mmd_stb. In C1 mmd_stb is always 0 (pure passthrough to mmu_i).
-    assign m2_stb = mmd_stb ? 1'b1 : mmi_stb;
-    assign m2_sel = 4'b1111;
-    assign m2_we  = 1'b0;
-    assign m2_adr = mmd_stb ? mmd_adr : mmi_adr;
-
-    // m2 walk-arbiter GRANTS: serialize the two walkers (D-side priority) so
-    // m2 has at most ONE outstanding read at a time; the shared m2_ack/m2_dat
-    // then carry exactly the presenting walker's PTE (no cross-latch).
-    //   grant_d: D may start a walk iff I is not already in one (busy).
-    //   grant_i: I may start a walk iff D is not wanting one this cycle AND D
-    //             is not in one (D-priority: if both want, D goes, I pends).
-    // A denied walker holds its latched miss (pend) and retries, so no
-    // request is lost and no two walkers present STB on m2 concurrently.
-    assign grant_d = !mmi_busy;
-    assign grant_i = !mmd_want && !mmd_busy;
-
     // I-cache: 1-AHEAD requests on consecutive cycles are legal on hits.
     l1_i #(.LINES(LINES_I)) l1i (
         .clk(clk), .rst(rst),
-        .REQ_I(req_l1), .PA_I(mmu_pa), .INVAL_I(inval_p),
+        .REQ_I(req_l1), .PA_I(pa_use), .INVAL_I(inval_p),
         .DONE_O(l1_done), .DATA_O(l1_data),
         .STB_O(m0_stb), .SEL_O(m0_sel), .ADR_O(m0_adr), .WE_O(m0_we),
         .ACK_I(m0_ack), .DAT_I(m0_dat)
@@ -796,8 +781,11 @@ module core #(
     end
 
     // ---------------------------------------------- C4: D-side translation
-    // mmu_d REQ issues while the mem op is in EX (PA ready by MA entry;
+    // Single MMU (mmu0): the D stream shares the one REQ port with fetch.
+    // D REQ issues while the mem op is in EX (PA ready by MA entry;
     // pa_wait extends EX if not). md_pv holds a PA whose cache slot waits.
+    // EX pa_wait covers every shared-port window (D demand while I is
+    // walking, or while PA_O holds an unconsumed fetch translation).
     wire [31:0] ex_addr_c = idex_a + idex_b;   // rs1 + offset (both forwarded)
     assign ex_addr = ex_addr_c;
 
@@ -806,35 +794,41 @@ module core #(
     reg  [31:0] md_pa_r;
     reg  [3:0]  md_pv_c;
     assign md_pa = md_pa_r;
-    wire md_fresh_fault = fresh_md ? mmd_fault  : md_pv_f;
-    wire md_fresh_cause = fresh_md ? mmd_cause : md_pv_c;
+    wire md_fresh_fault = fresh_md ? mmu_fault  : md_pv_f;
+    wire md_fresh_cause = fresh_md ? mmu_cause : md_pv_c;
 
     // NB: NO !flush term here. flush->redirect->int_fire->(!stall)->pa_wait
     // ->pa_now_c->fresh_md->(!flush) is a combinational loop (odd inverter
     // count: oscillates -> vvp zero-delay delta storm, the t03 hang; verilator
     // UNOPTFLAT on soc.core0.stall). A flush's dead op is discarded by the
     // flush-clear of md_pv/d_md/exma_mem_q, not by fresh_md.
-    wire fresh_md = mmd_done && !d_md;
+    // Single MMU: DONE_O is shared, so fresh_md must be OWNER-Routed --
+    // mmu_done with md_mio (the unique live request; invariant: at most one
+    // of mio/md_mio is set, and mmu_rdy blocks issue during d_mio/d_md
+    // residue walks, so a pulsing DONE always belongs to the flag-holder).
+    wire fresh_md = mmu_done && md_mio && !d_md;
     wire pa_now_c = md_pv || fresh_md;
     assign pa_wait = idex_v && idex_mem && !pa_now_c;
     assign req_md  = idex_v && idex_mem && !md_mio && !md_pv && !d_md
-                      && !sf_now && !sf_h;
+                      && !sf_now && !sf_h && mmu_rdy;
 
     always @(posedge clk or posedge rst) begin
         if (rst) begin
             md_mio <= 1'b0; md_pv <= 1'b0; d_md <= 1'b0; md_pa_r <= 32'h0;
             md_pv_f <= 1'b0; md_pv_c <= 4'h0;
         end else begin
-            md_mio <= flush ? 1'b0 : (req_md ? 1'b1 : (mmd_done ? 1'b0 : md_mio));
+            // req_md here = the ARBITRATED winner (req_md_g), mio/pav style:
+            // the flag sets only when the shared port actually accepted.
+            md_mio <= flush ? 1'b0 : (req_md_g ? 1'b1 : (mmu_done ? 1'b0 : md_mio));
             md_pv_f <= flush ? 1'b0 : (fresh_md ? stall
                                    : (md_pv_f && !stall ? 1'b1 : 1'b0));
-            if (fresh_md) md_pv_c <= mmd_cause;
+            if (fresh_md) md_pv_c <= mmu_cause;
             md_pv  <= flush   ? 1'b0 :
                       fresh_md ? stall     // held only if op can't advance now
                       : (md_pv && !stall) ? 1'b0   // consumed by advance
                       : md_pv;
-            d_md   <= (d_md || (flush && md_mio)) && !mmd_done;
-            if (fresh_md) md_pa_r <= mmd_pa;
+            d_md   <= (d_md || (flush && md_mio)) && !mmu_done;
+            if (fresh_md) md_pa_r <= mmu_pa;
         end
     end
 
@@ -932,7 +926,7 @@ module core #(
             exma_mem_q   <= idex_mem;
             exma_st_q    <= idex_st;
             exma_wd3_q   <= idex_wd3;
-            exma_pa_q    <= mmd_done ? mmd_pa : md_pa;
+            exma_pa_q    <= (mmu_done && md_mio) ? mmu_pa : md_pa;
             exma_d_q     <= idex_d;
             exma_csr_q   <= idex_csr;
             exma_sys_q   <= idex_sys;
@@ -941,8 +935,8 @@ module core #(
             exma_instr_q <= idex_instr;
             exma_addr_q  <= idex_addr;
             exma_pf_q    <= idex_pf;
-            exma_df_q    <= idex_v ? (fresh_md ? mmd_fault  : md_pv_f) : 1'b0;
-            exma_dfc_q   <= idex_v ? (fresh_md ? mmd_cause : md_pv_c) : 4'h0;
+            exma_df_q    <= idex_v ? (fresh_md ? mmu_fault  : md_pv_f) : 1'b0;
+            exma_dfc_q   <= idex_v ? (fresh_md ? mmu_cause : md_pv_c) : 4'h0;
         end
     end
 
@@ -1148,6 +1142,34 @@ module core #(
     wire [1:0] mpp_mode = (mstatus[12:11] == 2'b11) ? 2'd0 :
                           (mstatus[12:11] == 2'b01) ? 2'd1 : 2'd2;
     wire [1:0] mode_d   = mstatus[17] ? mpp_mode : mmu_mode;
+
+    // ------------------------------------------- single-MMU shared REQ port
+    // mmu0 has ONE request port (the reference design shape: req/ready +
+    // VA/ACC/MODE, one TLB, one walker). Accept window per mmu.v: REQ is
+    // latched in S_IDLE or at the S_RESP DONE edge (1-AHEAD). The core's
+    // outstanding flags track mmu occupancy exactly: live walk = mio or
+    // md_mio held until DONE; d_mio/d_md = flushed-but-still-walking
+    // residue (its DONE is discarded). At most one live request follows
+    // from gating issue on mmu_rdy + arbitration below.
+    assign mmu_rdy = !(mio || md_mio || d_mio || d_md) || mmu_done;
+
+    // D-priority inside the accept window. No fetch-side exclusion is needed
+    // beyond mmu_rdy itself: the held fetch translation lives in pav_pa
+    // (registered above), and a same-edge 1-AHEAD consumption latches PA_I
+    // combinationally from the live PA_O -- so D taking the next edge can
+    // neither clobber a pending fetch PA nor race the owner-routed DONE.
+    // (The naive "!pav" guard here DEADLOCKED t05: pav held while the FIFO
+    // drains behind pa_wait, pa_wait waits on D, D waits on pav.)
+    assign gnt_d    = mmu_rdy;
+    assign req_md_g = req_md && gnt_d;
+
+    // shared port mux (REQ never collides: req_mmu carries the !req_md_g
+    // term). sfence.vma drives the page-flush VA through VA_I (mmu.v SF
+    // class 11) with REQ blocked (both req_* carry !sf_now && !sf_h).
+    assign mmu_req = req_md_g || req_mmu;
+    assign mmu_va  = sf_now ? exma_res : req_md_g ? ex_addr : fpc;
+    assign mmu_acc = req_md_g ? (idex_st ? 2'b10 : 2'b01) : 2'b00;
+    assign mmu_md  = sf_now ? mmu_mode : req_md_g ? mode_d : mmu_mode;
 
     // ---------------------------------------------- C5: architectural state
     // RS/RC merge: write value = src | old (RS), old & ~src (RC), src (RW)

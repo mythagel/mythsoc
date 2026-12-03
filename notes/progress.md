@@ -1,5 +1,39 @@
 # progress
 
+## 2026-12-03 (session 28)
+- SINGLE-MMU MERGE (reverses 2026-12-01 dual-instance verdict; topology ref
+  = ~/dev/project/MMU: one req/ready port, one TLB, one PTW per hart).
+- rtl/mmu.v: GRANT_I/WANT_O/BUSY_O + pend register DELETED (one instance is
+  the sole m2 master, walks self-start). tb_mmu .GRANT_I removed; 71/71.
+- rtl/core.v: mmu_i+mmu_d -> ONE mmu0. Shared REQ port: mmu_rdy accept-window
+  gate (idle OR 1-AHEAD DONE edge; issue only there -> no dropped requests,
+  lost window just re-issues), D priority (gnt_d=req_md&&mmu_rdy; req_mmu
+  carries !req_md_g), VA/ACC/MODE winner mux, owner-routed DONE (fresh_mmu
+  = done&&mio&&!..., fresh_md = done&&md_mio&&!d_md; invariant <=1 live req).
+  m2 arbiter mux removed (m2_* driven by mmu0 directly). C4/EX/MA consumers
+  switched mmd_* -> routed mmu_*.
+- DEADLOCK lesson (t05 livelock: mio/pav held <-> pa_wait <-> D wants port):
+  fetch PA must NOT depend on shared PA_O stability -> registered pav_pa
+  copy latched at fresh_mmu; l1_i .PA_I(pa_use = pav?pav_pa:mmu_pa). With
+  that, gnt_d = mmu_rdy alone (the naive !pav clobber guard is what hung).
+- tb_fw/tb_mmu hierarchy renames (sed mmu_i/mmu_d -> mmu0; beware substring
+  hits: mmu_done got mangled to mmu0one, fixed).
+- MEASURED (baseline = HEAD dual build, same t06/t04/t07 hexes, cycles to
+  pass marker): t04 475967->475969 (+2), t06 362102->362103 (+1),
+  t07 286299->286274 (-25) -> ~0 IPC cost. The 12-01 capacity model assumed
+  lockstep (1+m) demand/cycle; L1 acceptance + EX overlap make that wrong.
+- Full make regress GREEN (20/20 targets). Docs updated: design.md sec.7,
+  core.md (item 9 + interfaces + C7 list), mmu_merge_calc.py conclusion,
+  notes/mmu_dual_instance.md rewritten as merge decision record (old verdict
+  kept, marked SUPERSEDED).
+- Debug hygiene: temporary tb/tb_dbg_t05.v probe missed tb_fw's +LOOP txd->rxd
+  mux, so its "check 35 FAIL" was a TB artifact, not RTL — mirror ALL tb_fw
+  config when instrumenting.
+
+## next
+- Commit the merge (all changes uncommitted).
+- Optional: synth size check (soc/board variants) to bank the freed mmu LUTs.
+
 ## 2026-11-28 (session 27)
 - NEW rtl/wb_sdram.v: pipelined Wishbone SDRAM controller for M12L64322A(2S)
   @25 MHz — replaces wb_sdram_ctrl+dram_adapter plan (design.md 6a). Speaks

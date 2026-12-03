@@ -41,10 +41,11 @@
 //   (default geometry: the exact bit layouts of the fixed-sets original)
 //   entry: v tag sz g asid[8:0] pa12=PA[31:12] r w x u a d
 //   match: entry.g==1 || entry.asid==satp.asid (asid = SATP_I[30:22])
-//   GRANT_I/WANT_O/BUSY_O: walk-start handshake with the core's m2 arbiter
-//     (two instances share one WB read port): a miss without grant latches
-//     its context (pend) in S_IDLE (or steps back from S_RESP) and starts
-//     when granted -> at most one walker ever presents STB on m2.
+//   SINGLE instance (one per core): it is the sole master of WB port m2, so
+//   walks always self-start -- no grant handshake. The core arbitrates the
+//   one REQ_I port between the I (fetch) and D (load/store) translation
+//   streams (rtl/core.v C7: D-priority; REQ fires only when the instance is
+//   idle or in its DONE cycle, the 1-ahead accept window).
 //   fill (walk structurally OK, even if this access faults): L1+L2, way =
 //     INVALID way first (lowest index), else min stamp; stamp = global 4-bit
 //     fill counter (FIFO within sets; hits do not refresh). Invalid-first is
@@ -87,10 +88,7 @@ module mmu #(
     input  [1:0]  MODE_I,   // 0=M 1=S 2=U
     input        SUM_I, MXR_I,
     input  [31:0] SATP_I,   // MODE[31] ASID[30:22] PPN[21:0]
-    input        GRANT_I,   // walk-start grant (core m2 arbiter); hold until 1
     output       DONE_O,
-    output       BUSY_O,    // 1 while in a walk (st != S_IDLE): m2 held
-    output       WANT_O,    // 1 while wanting to start a walk (S_IDLE + miss/pend)
     output reg [31:0] PA_O,
     output reg   FAULT_O,
     output reg [3:0] CAUSE_O,
@@ -133,7 +131,6 @@ module mmu #(
                S_W2S = 3'd3, S_W2W = 3'd4, S_RESP = 3'd5;
     reg [2:0] st;
     reg [31:0] va_r, satp_r, pte0a_r;
-    reg        pend;          // miss latched, awaiting GRANT_I (m2 arbiter)
     reg  [1:0]  acc_r, mode_r;
     reg        sum_r, mxr_r;
     reg  [8:0]  asid_r;
@@ -183,7 +180,8 @@ module mmu #(
     // makes every array read elaborate to an (E/W):1 mux over the SET bits
     // only. The old form {set, WB'0} + j defeated that narrowing: each of
     // the 16 predicate reads became a full 256:1 per bit (~29.5k LUT4 per
-    // mmu instance -- twice the LFE5U-25K budget for two instances).
+    // mmu instance -- twice the LFE5U-25K budget before the one-per-core
+    // merge made the second instance moot).
     // Payload is read INSIDE the same loop, weakest class first so a
     // stronger class OVERWRITES: identical to the old {index regs + priority
     // mux}, including last-matching-way-wins within a class.
@@ -244,15 +242,10 @@ module mmu #(
     // any other SATP_I drive (tb / future integration), never wraps.
     wire        ovf1  = SATP_I[31] && (SATP_I[21:20] != 2'b00);
 
-    // m2-arbiter handshake (core: two MMU walkers share the m2 read port).
-    // BUSY_O: holding a walk / an m2 read is outstanding (must not preempt).
-    // WANT_O: wants to start a walk now (fresh miss or a held/pend miss).
-    // The core grants walk-starts so at most one walker is BUSY at a time;
-    // a walker holds in S_IDLE (pend) until GRANT_I, so its latched miss is
-    // not lost and its STB never collides with the other walker's on m2.
-    assign BUSY_O = (st != S_IDLE);
-    assign WANT_O = (st == S_IDLE) &&
-                    (pend || (REQ_I && !mbare && !h_hit));
+    // m2-arbiter handshake REMOVED (single-MMU merge): one instance is the
+    // sole m2 master, so every walk self-starts. The core guarantees at most
+    // one live translation (its mio/md_mio/d_mio/d_md tracking) and only
+    // issues REQ in the accept window (S_IDLE or the S_RESP 1-ahead edge).
     wire [3:0]  cause_req = (ACC_I == 2'd0) ? 4'd12 :
                              (ACC_I == 2'd1) ? 4'd13 : 4'd15;
 
@@ -393,7 +386,6 @@ module mmu #(
             FAULT_O <= 1'b0;
             CAUSE_O <= 4'h0;
             sf_p <= 1'b0;
-            pend <= 1'b0;
             lru <= 4'd0;
             for (i = 0; i < E1; i = i + 1)
                 l1_v[i] <= 1'b0;
@@ -412,10 +404,7 @@ module mmu #(
 
             case (st)
             S_IDLE: begin
-                if (pend) begin
-                    // held miss awaiting the m2-arbiter grant; start once granted
-                    if (GRANT_I) begin st <= S_W1S; pend <= 1'b0; end
-                end else if (REQ_I) begin
+                if (REQ_I) begin
                     if (mbare) begin
                         PA_O <= VA_I; FAULT_O <= 1'b0; CAUSE_O <= 4'h0;
                         st <= S_RESP;
@@ -431,8 +420,7 @@ module mmu #(
                         sum_r <= SUM_I;
                         mxr_r <= MXR_I;
                         asid_r <= SATP_I[30:22];
-                        if (GRANT_I) begin st <= S_W1S; pend <= 1'b0; end
-                        else pend <= 1'b1;
+                        st <= S_W1S;
                         end
                     end else begin
                         PA_O <= pa_hit; FAULT_O <= sfault;
@@ -476,11 +464,8 @@ module mmu #(
                         sum_r <= SUM_I;
                         mxr_r <= MXR_I;
                         asid_r <= SATP_I[30:22];
-                        // GRANT_I must be honored here too (m2 arbiter):
-                        // entering S_W1S un-granted would collide this
-                        // walker's STB with the other walker's m2 read.
-                        if (GRANT_I) st <= S_W1S;
-                        else begin st <= S_IDLE; pend <= 1'b1; end
+                        // sole m2 master: the walk starts immediately
+                        st <= S_W1S;
                         end
                     end else begin
                         PA_O <= pa_hit; FAULT_O <= sfault;

@@ -244,19 +244,24 @@ MMU (Sv32; spec 12.3, satp 12.1.11; addresses verified by tools/mmu_addr.py):
     fault; store/AMO with D=0 -> page fault. NO hardware A/D PTE update.
     Firmware must set A|D bits in PTEs. (Documented.)
   Faults: cause 12 fetch / 13 load+LR / 15 store+SC+AMO page fault; mtval=VA.
-  TLB (per side I and D):
+  TLB (ONE shared MMU instance per hart, I + D streams on one REQ port
+  — reference topology ~/dev/project/MMU; merge record notes/mmu_dual_instance.md):
     L1: 16e = 4 sets x 4 ways; set VA[5:4]; tag VA[31:6] + sz + asid[8:0]/g.
     L2: 256e = 32 sets x 8 ways; set VA[12:8]; tag VA[31:13] + sz + asid/g.
     Entry: v,g,sz,asid[8:0],tagva,pa[31:12] (4M: only upper 10b PA[31:22] used;
     PA[21:12] taken from VA),r,w,x,u,a,d; LRU 4b stamp (global 4b counter).
     4K pa[31:0] = {pa12, va[11:0]}; 4M pa[31:0] = {pa12[19:10], va[21:0]}.
-    Walk done -> fill L1+L2 of the REQUESTING side. Fill way: INVALID way
+    Walk done -> fill L1+L2 (shared TLB: the winner of the REQ-port
+    arbitration owns the response; side is implicit in the latched ACC).
+    Fill way: INVALID way
     first (lowest index), else min stamp (4-bit global fill counter; hits do
     NOT refresh -> FIFO within a set; invalid-first prevents stale-stamp
-    wrap evictions -- t04 chk42). I-side walk stalls IF, D-side stalls MA;
-    the two walkers share WB port m2 via a core grant handshake
-    (GRANT_I/WANT_O/BUSY_O, D-priority): an ungranted walk-start latches
-    (pend) in the mmu -> at most one STB on m2 any cycle.
+    wrap evictions -- t04 chk42). An I walk stalls IF, a D walk stalls MA.
+    Single instance = sole master of WB port m2 (no arbiter). The core
+    arbitrates the one REQ_I port: D priority; REQ fires only in the
+    accept window (idle OR the 1-AHEAD DONE edge) with at most one live
+    request, and DONE_O is routed back by owner (mio / md_mio flags) —
+    rtl/core.v C7, notes/mmu_dual_instance.md.
     satp write: no auto-flush (SFENCE.VMA does it). Classification keys on
     rs FIELDS (spec 12.1.7.5), not values: sf_all (rs1=rs2=x0),
     sf_asid (rs1=x0, rs2!=x0 FIELD; G entries survive even if rs2 holds 0),
@@ -351,6 +356,8 @@ F. Perf: Dhrystone (embedded) cycle count -> DMIPS/MHz via TB cycle count;
 - [x] l1_i + tb (23 checks I1-I10) and l1_d + tb (20 checks D1-D10)
 - [x] mmu.v fully pipelined: hit 1 / 4M 3 / 4K 5 + 1-ahead (sustained 1/cyc);
       tb +M13 +invalid-first fill +m2 GRANT handshake (71 checks total)
+      (2026-12-03: single-MMU merge deleted the m2 GRANT handshake; tb
+      ports GRANT_I removed, same 71 checks)
 - [x] l1_i & l1_d fully pipelined: verified sustained 1.0 hit/cyc (DONE pulses
       in IDLE; no change needed); tb +I11 (28), +D11 (24)
 - [ ] core + tb (plan: notes/core.md)

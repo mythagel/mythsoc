@@ -3,7 +3,7 @@
 Goal: `rtl/core.v` + `tb/tb_core.v` — the 5-stage in-order RV32IM core, "RV32IM
 w/o MMU first, then MMU on" (design.md §7, §12).
 
-Strategy: build the **full** datapath once (mmu×2 + l1_i + l1_d + regfile +
+Strategy: build the **full** datapath once (mmu + l1_i + l1_d + regfile +
 5-stage pipeline + csr/trap/interrupt state), then feature-increment it.
 C1..C6 run in **M-mode Bare** (MMU present, satp.MODE=0 → identity, no fault).
 C7 flips to Sv32. C8 is the regression. Each piece = RTL increment + labeled
@@ -14,10 +14,10 @@ Reference models in tools/: mmu_addr.py (Sv32 walk), addr.py (WB decode),
 csr_list.py (CSR addresses), misa.py (misa reset).
 
 ## Already-tested blocks (interfaces fixed; core only consumes, do not re-derive)
-- **rtl/mmu.v** — Sv32 walker+TLB, WB RO master (SoC m2/m3, per-side). 71 checks.
+- **rtl/mmu.v** — Sv32 walker+TLB, WB RO master (sole m2 master; design.md sec.7 single-MMU). 71 checks.
   In : REQ, VA, ACC[1:0] (0=fetch 1=load 2=store 3=amo), MODE[1:0] (0=M 1=S 2=U),
-        SUM, MXR, SATP, SF[1:0], SFASID, GRANT_I (m2 walk-start grant)
-  Out: DONE, PA, FAULT, CAUSE[3:0] (12/13/15), BUSY (walking), WANT (miss wants walk)
+        SUM, MXR, SATP, SF[1:0], SFASID
+  Out: DONE, PA, FAULT, CAUSE[3:0] (12/13/15)
   Latency from REQ: hit 1 cyc; 4M miss 3; 4K miss 5 (1-cyc slave).
   1-AHEAD: REQ may be asserted during the prior DONE cycle -> sustained
   1 translation/cyc on hits. IF must pipeline PC and hold the in-flight VA
@@ -31,13 +31,13 @@ csr_list.py (CSR addresses), misa.py (misa reset).
 
 ## Core structure — one module rtl/core.v, sub-blocks
 1. **regfile** — 32×32; 3 read (ID) + 2 write (MA, WB); same-cycle conflict → MA (older) wins. x0 hardwired 0.
-2. **if_stage** — PC reg; drives mmu_i (VA=PC) → l1_i (PA) → fetch word; PC update
+2. **if_stage** — PC reg; drives mmu0 (VA=PC) → l1_i (PA) → fetch word; PC update
    (seq / branch / jal/jalr / mret-sret / trap-redirect).
 3. **id_stage** — decode 32-bit instr → op+fields; read regfile rs1/rs2; CSR read;
    forwarding mux (from EX/MA/WB).
 4. **ex_stage** — ALU (R/I ops, shifts, compares, LUI/AUIPC); M-ext (mul/div);
    branch compare; PC-target + immediate generation.
-5. **ma_stage** — memory: drive mmu_d (VA=eff) → l1_d (PA); load byte/half
+5. **ma_stage** — memory: drive mmu0 (VA=eff) → l1_d (PA); load byte/half
    extract+sign-ext; store SEL/align; branch/jump commit (redirect); trap +
    interrupt commit point.
 6. **wb_stage** — regfile write (ALU result from EX, load data from MA).
@@ -45,8 +45,11 @@ csr_list.py (CSR addresses), misa.py (misa reset).
    mret/sret; delegation (medeleg→S); mtvec MODE=0 direct-only.
 8. **intc** — interrupt pending/enable (mip/mie; sstatus.SIE, mstatus.MIE gate);
    priority M>S; mret-into-interrupt; nested M→S. Sources: PLIC eip_m/eip_s → meip/seip.
-9. **mmu_i / mmu_d** — two instances of rtl/mmu.v (per-side TLB, design.md §7).
-   I-side ACC=0 (fetch); D-side ACC=1/2/3 by op.
+9. **mmu0** — ONE instance of rtl/mmu.v shared by fetch and load/store
+   (single TLB, sole m2 master; design.md §7, notes/mmu_dual_instance.md).
+   Core arbitrates the one REQ port (D priority, accept-window issue,
+   owner-routed DONE; fetch holds its PA in pav_pa). Requests carry
+   ACC=0 (fetch) / 1 / 2 / 3 by op; MODE=mmu_mode vs mode_d (MPRV).
 
 Core module ports (SoC top §9 wires these): clk, rst; WB masters
 m0(I:STB/SEL/ADR/WE/ACK/DAT), m1(D:+WDAT/WDAT_O), m2(MMU:RO); irq in: meip, seip.
@@ -112,7 +115,8 @@ Done: identity map; swap mapping; 4K + 4M; R/W/X permission faults (12/13/15);
 A/D enforcement (Svade fault scheme); U-bit (S-vs-U); M-mode bypass
 (identity, no fault); SUM/MXR; MPRV (effective mode = MPRV?MPP:mode);
 sfence.vma (all/asid/page); TLB flush via satp clear; I-side fetch fault;
-mret with satp change; I/D side independence.
+mret with satp change; I/D shared-port arbitration (D priority, no
+dropped/re-tagged responses — merged instance, notes/mmu_dual_instance.md).
 Spec: priv Ch.12 (Sv32, 12.3); unpriv Ch.2; ref model tools/mmu_addr.py.
 
 ### C8. hazards + full regression  (Bare, then Sv32)
