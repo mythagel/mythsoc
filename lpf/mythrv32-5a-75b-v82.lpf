@@ -3,7 +3,7 @@
 # (cross-check: tools/lpf_check.py). Usage: nextpnr-ecp5 --lpf (Makefile).
 
 # clock / user I/O
-LOCATE COMP "clk_i"  SITE "P6";   # 25 MHz from phy1 -- never reset the PHYs
+LOCATE COMP "clk_25mhz"  SITE "P6";   # 25 MHz from phy1 -- never reset the PHYs
 IOBUF  PORT "clk_i"  IO_TYPE=LVCMOS33;
 LOCATE COMP "key_i"  SITE "R7";   # KEY+, pressed=0 (10k pull-up on board)
 IOBUF  PORT "key_i"  IO_TYPE=LVCMOS33 PULLMODE=UP;

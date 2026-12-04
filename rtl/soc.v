@@ -42,7 +42,7 @@ module soc #(
     parameter ROM_DEPTH  = 8192,
     parameter ROM_HEX    = "",
     parameter RAM_DEPTH  = 1048576,   // wb_ram path only; sim TBs reduce
-    parameter UART_CLK   = 25_000_000,
+    parameter UART_CLK   = 20_000_000,
     parameter UART_BAUD  = 115_200,
     parameter CLK_HZ     = 25_000_000,  // sysclk frequency (wb_sdram timing)
     parameter DRAM_SDRAM = `DRAM_SDRAM_DEFAULT, // 0: wb_ram (sim); 1: wb_sdram (board/synth)

@@ -55,7 +55,7 @@ RTL      := rtl/soc.v rtl/core.v rtl/mmu.v rtl/l1_i.v rtl/l1_d.v rtl/wb_ic.v \
 # elaboration pick the sdram branch, so wb_ram is never referenced/synthed.
 BOARD_RTL := rtl/soc.v rtl/core.v rtl/mmu.v rtl/l1_i.v rtl/l1_d.v \
              rtl/wb_ic.v rtl/wb_ic_mfifo.v rtl/wb_rom.v rtl/16550.v \
-             rtl/clint.v rtl/plic.v rtl/wb_sdram.v rtl/top.v
+             rtl/clint.v rtl/plic.v rtl/wb_sdram.v rtl/clock_gen.v rtl/top.v
 CORE_RTL := rtl/core.v rtl/mmu.v rtl/l1_i.v rtl/l1_d.v
 
 EMU       := tools/emu32.py
@@ -402,7 +402,7 @@ tb/tb_soc_fw.hex: $(B)/tb_soc_fw.bin
 # ideal 80. P&R optimizes toward PNR_FREQ; tools/fmax.py reports + gates.
 # Load (design.md sec.1): openFPGALoader --cable dirtyJtag (prog=SRAM,
 # flash=SPI, erases flash). board/openocd.cfg is the SVF fallback.
-PNR_FREQ ?= 25
+PNR_FREQ ?= 20
 LPF      := lpf/mythrv32-5a-75b-v82.lpf
 ROM_IMG  ?= tb/t_fw_stub.hex
 # Synthesis-variant geometry (FF budget on LFE5U-25F; see notes/synth.md).

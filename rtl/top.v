@@ -37,10 +37,10 @@ module top #(
     parameter integer TLB_L2W = 8,
     parameter integer TLB_L1S = 4,            // TLB sets (synth variant: 2/8)
     parameter integer TLB_L2S = 32,
-    parameter UART_CLK = 25_000_000,
+    parameter UART_CLK = 20_000_000,
     parameter UART_BAUD = 115_200
 )(
-    input  wire        clk_i,
+    input  wire        clk_25mhz,
     input  wire        key_i,
     output wire        led_o,
     output wire        phy_rst_n,
@@ -55,6 +55,18 @@ module top #(
     output wire        sd_we_n_o,
     inout  wire [31:0] sd_dq_io
 );
+
+    wire clk_i, clk_locked;
+    clock_gen #(
+        .CLKI_DIV(5),
+        .CLKFB_DIV(4),
+        .CLKOP_DIV(30),
+        .CLKOP_CPHASE(15)
+    ) clock_gen_inst (
+        .clk_in(clk_25mhz),
+        .clk_out(clk_i),
+        .clk_locked(clk_locked)
+    );
 
     // ------------------------------------------------- reset (POR + key)
     reg [15:0] por_cnt = 16'd0;
