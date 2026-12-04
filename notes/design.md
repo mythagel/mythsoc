@@ -280,10 +280,16 @@ MMU (Sv32; spec 12.3, satp 12.1.11; addresses verified by tools/mmu_addr.py):
   mid-walk SF held pending, applied after the walk's fill.
   WB B4 read-only master, 1 outstanding.
 
-I-cache: 4 KiB, direct-mapped, 1-word lines (1024 x 32b), tag PA[31:12].
-  Miss: stall IF, refill from memory (m0). fence.i & mret/sret: invalidate all.
+I-cache: 4 KiB, direct-mapped, 32B lines (128 x 8 words), index PA[LB+4:5],
+  word PA[4:2], tag PA[31:LB+5]. Lines never cross a 4KiB page boundary.
+  Miss: stall IF, FULL-LINE fill = 8 sequential WB B4 reads (no bursts);
+  DONE 1 cyc after last beat's ACK (1-cyc slave: 17 = 3+2*7; DELAY=2: 25).
+  fence.i & mret/sret: invalidate all (INVAL held by core until idle).
   Throughput (tb I11): hit pulses DONE, stays IDLE -> sustained 1 hit/cyc.
-D-cache: 4 KiB, direct-mapped, 1-word lines, write-through, no-allocate on miss.
+D-cache: 4 KiB, direct-mapped, 32B lines (128 x 8 words), write-through,
+  no-allocate on store miss. Load miss fills the whole line (8 reads,
+  17 cyc); same-line word loads then hit at 1 cyc. Sub-word stores merge
+  into the resident line via SEL lanes (WT keeps byte-granular SEL).
   CACHEABLE WINDOW ONLY (sec.2): DRAM PA[31:22]==0x200 + ROM PA[31:22]==0.
   Device PAs (CLINT/PLIC/UART) are strict pass-through: never hit, never fill
   (reads have side effects: PLIC claim/pop, UART R0; a cached claim would skip

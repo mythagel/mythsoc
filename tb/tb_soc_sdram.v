@@ -33,13 +33,13 @@ module tb_soc_sdram;
 
     // ------------------------------------------------------------ SoC (board
     // BOARDGEOM = the synthesis-variant geometry (Makefile synth chparams:
-    // ROM 1024w, 64-line caches, 2/2-way TLBs) -> this bench is the
-    // end-to-end gate for exactly what lands on the FPGA (make board_sim).
+    // ROM 1024w, 8-line (256 B) 32B-line caches, 2/2-way TLBs) -> this bench
+    // is the end-to-end gate for exactly what lands on the FPGA (board_sim).
 `ifdef BOARDGEOM
-    localparam integer G_ROM = 1024, G_LN = 64, G_L1W = 2, G_L2W = 2,
+    localparam integer G_ROM = 1024, G_LN = 8, G_L1W = 2, G_L2W = 2,
                           G_L1S = 2, G_L2S = 8;
 `else
-    localparam integer G_ROM = 8192, G_LN = 1024, G_L1W = 4, G_L2W = 8,
+    localparam integer G_ROM = 8192, G_LN = 128, G_L1W = 4, G_L2W = 8,
                           G_L1S = 4, G_L2S = 32;
 `endif
     wire [1:0]  ba;

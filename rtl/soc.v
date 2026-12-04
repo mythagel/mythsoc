@@ -46,8 +46,8 @@ module soc #(
     parameter UART_BAUD  = 115_200,
     parameter CLK_HZ     = 25_000_000,  // sysclk frequency (wb_sdram timing)
     parameter DRAM_SDRAM = `DRAM_SDRAM_DEFAULT, // 0: wb_ram (sim); 1: wb_sdram (board/synth)
-    parameter integer LINES_I = 1024, // I$ lines
-    parameter integer LINES_D = 1024, // D$ lines
+    parameter integer LINES_I = 128,  // I$ 32B lines (4 KiB)
+    parameter integer LINES_D = 128,  // D$ 32B lines (4 KiB)
     parameter integer TLB_L1W = 4,    // TLB geometry (board variant 2w/2s,
     parameter integer TLB_L2W = 8,    //  8s L2; defaults = sim 4/8 ways)
     parameter integer TLB_L1S = 4,

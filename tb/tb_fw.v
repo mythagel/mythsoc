@@ -118,6 +118,80 @@ module tb_fw;
         end
     end
 
+    // +FMON: targeted MMU fault forensics (session 29 t04 hunt). Logs every
+    // mmu REQ / DONE (with walked VA/acc/mode + PTE addresses+data), every
+    // TLB fill, and stops+dumpst TLB at the FIRST store-pf on an identity
+    // DRAM page (VA[31:22]==0x200, must never fault: pt0[0x200] is RWX AD).
+    integer dmi;
+    initial begin
+        if ($test$plusargs("FMON")) begin
+            forever @(negedge clk) if (!rst) begin
+                if (dut.core0.mmu0.REQ_I && !dut.core0.sf_now
+                    && dut.core0.mmu0.ACC_I != 2'd0)
+                    $display("FMON R va=%h acc=%0d mod=%0d hit=%b st=%0d satp=%h pc=%h",
+                             dut.core0.mmu0.VA_I, dut.core0.mmu0.ACC_I,
+                             dut.core0.mmu0.MODE_I, dut.core0.mmu0.h_hit,
+                             dut.core0.mmu0.st, dut.core0.mmu0.SATP_I,
+                             dut.core0.idex_pc);
+                if (dut.core0.mmu0.st == 3'd2 && dut.core0.mmu0.ACK_I)
+                    $display("FMON PTE1 a=%h d=%h",
+                             dut.core0.mmu0.ADR_O, dut.core0.mmu0.DAT_I);
+                if (dut.core0.mmu0.do_fill)
+                    $display("FMON FILL fe1=%0d fe2=%0d t1=%h pa12=%h sz=%b g=%b va=%h pte0a=%h",
+                             dut.core0.mmu0.fe1, dut.core0.mmu0.fe2,
+                             dut.core0.mmu0.f1t, dut.core0.mmu0.pa_i[31:12],
+                             dut.core0.mmu0.frm_eff, dut.core0.mmu0.pi_g,
+                             dut.core0.mmu0.va_r, dut.core0.mmu0.pte0a_r);
+                if (dut.core0.mmu0.DONE_O && dut.core0.mmu0.SATP_I[31]
+                    && ((dut.core0.mmu0.FAULT_O
+                         && (dut.core0.mmu0.acc_r != 2'd0
+                             || dut.core0.mmu0.ACC_I != 2'd0))
+                        || (dut.core0.mmu0.REQ_I
+                            && dut.core0.mmu0.ACC_I != 2'd0)))
+                    $display("FMON D r(va=%h a=%0d m=%0d) live(va=%h a=%0d m=%0d) fau=%b c=%0d st=%0d sf=%b",
+                             dut.core0.mmu0.va_r, dut.core0.mmu0.acc_r,
+                             dut.core0.mmu0.mode_r, dut.core0.mmu0.VA_I,
+                             dut.core0.mmu0.ACC_I, dut.core0.mmu0.MODE_I,
+                             dut.core0.mmu0.FAULT_O, dut.core0.mmu0.CAUSE_O,
+                             dut.core0.mmu0.st, dut.core0.mmu0.SF_I);
+                if (dut.core0.mmu0.DONE_O && dut.core0.mmu0.FAULT_O
+                    && dut.core0.mmu0.va_r[31:22] == 10'h200) begin
+                    $display("FMON SPUR c=%0d va=%h acc=%0d mod=%0d st=%0d pte0a=%h satp=%h pc=%h priv=%b ms=%h fpc=%h",
+                             dut.core0.mmu0.CAUSE_O,
+                             dut.core0.mmu0.va_r, dut.core0.mmu0.acc_r,
+                             dut.core0.mmu0.mode_r, dut.core0.mmu0.st,
+                             dut.core0.mmu0.pte0a_r, dut.core0.mmu0.satp_r,
+                             dut.core0.idex_pc, dut.core0.priv,
+                             dut.core0.mstatus, dut.core0.fpc);
+                    for (dmi = 0; dmi < 16; dmi = dmi + 1)
+                        $display("FMON L1[%0d] v=%b tag=%h sz=%b g=%b as=%0d pa=%h r=%b w=%b x=%b u=%b a=%b d=%b st=%0h",
+                                 dmi, dut.core0.mmu0.l1_v[dmi],
+                                 dut.core0.mmu0.l1_tag[dmi],
+                                 dut.core0.mmu0.l1_sz[dmi], dut.core0.mmu0.l1_g[dmi],
+                                 dut.core0.mmu0.l1_asid[dmi],
+                                 dut.core0.mmu0.l1_pa12[dmi], dut.core0.mmu0.l1_r[dmi],
+                                 dut.core0.mmu0.l1_w[dmi], dut.core0.mmu0.l1_x[dmi],
+                                 dut.core0.mmu0.l1_u[dmi], dut.core0.mmu0.l1_a[dmi],
+                                 dut.core0.mmu0.l1_d[dmi], dut.core0.mmu0.l1_st[dmi]);
+                    for (dmi = 0; dmi < 256; dmi = dmi + 1)
+                        if (dut.core0.mmu0.l2_v[dmi])
+                            $display("FMON L2[%0d] v=%b tag=%h sz=%b g=%b as=%0d pa=%h r=%b w=%b x=%b u=%b a=%b d=%b st=%0h",
+                                     dmi, dut.core0.mmu0.l2_v[dmi],
+                                     dut.core0.mmu0.l2_tag[dmi],
+                                     dut.core0.mmu0.l2_sz[dmi], dut.core0.mmu0.l2_g[dmi],
+                                     dut.core0.mmu0.l2_asid[dmi],
+                                     dut.core0.mmu0.l2_pa12[dmi],
+                                     dut.core0.mmu0.l2_r[dmi], dut.core0.mmu0.l2_w[dmi],
+                                     dut.core0.mmu0.l2_x[dmi], dut.core0.mmu0.l2_u[dmi],
+                                     dut.core0.mmu0.l2_a[dmi], dut.core0.mmu0.l2_d[dmi],
+                                     dut.core0.mmu0.l2_st[dmi]);
+                    repeat (2) @(negedge clk);
+                    $finish;
+                end
+            end
+        end
+    end
+
     // heartbeat (diagnostics): +HB prints core state every 2000 cycles
     integer hbn;
     initial begin

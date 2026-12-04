@@ -23,8 +23,8 @@
 `default_nettype none
 
 module core #(
-    parameter integer LINES_I = 1024,   // I$ lines (synth variant shrinks)
-    parameter integer LINES_D = 1024,   // D$ lines
+    parameter integer LINES_I = 128,    // I$ 32B lines (128 = 4 KiB;
+    parameter integer LINES_D = 128,    // D$ 32B lines; synth variant shrinks)
     parameter integer TLB_L1W = 4,      // TLB ways (synth variant shrinks;
     parameter integer TLB_L2W = 8,      // mmu.v: sets too now)
     parameter integer TLB_L1S = 4,      // TLB L1 sets (synth variant 2)
@@ -313,11 +313,21 @@ module core #(
     wire        mmu_req, mmu_rdy, gnt_d, req_md_g;
     wire [31:0] mmu_va;
     wire [1:0]  mmu_acc, mmu_md;
+    // CSR-permission values as seen by an MMU request latching THIS edge:
+    // a csrs/csrrw commits mstatus/satp at the same posedge that a following
+    // mem-op's REQ_I enters the walker/hit-check (32-byte I$ lines let the
+    // two instructions sit in MA/EX back-to-back with no fetch bubble --
+    // t04 session-30: csrs sstatus,SUM in MA, lw in EX saw SUM=0 -> spurious
+    // cause-13 at the first SUM load of chk 24). The request must be judged
+    // with the post-edge register values it is architecturally under.
+    // Defined with the csr engine (C5); priv changes never hit this window
+    // (trap/xret edges redirect, and both REQs carry !flush).
+    wire [31:0] mstatus_eff, satp_eff;
     mmu #(.L1W(TLB_L1W), .L2W(TLB_L2W), .L1S(TLB_L1S), .L2S(TLB_L2S)) mmu0 (
         .clk(clk), .rst(rst),
         .REQ_I(mmu_req), .VA_I(mmu_va),
         .ACC_I(mmu_acc), .MODE_I(mmu_md),
-        .SUM_I(mstatus[18]), .MXR_I(mstatus[19]), .SATP_I(satp_r),
+        .SUM_I(mstatus_eff[18]), .MXR_I(mstatus_eff[19]), .SATP_I(satp_eff),
         .DONE_O(mmu_done), .PA_O(mmu_pa),
         .FAULT_O(mmu_fault), .CAUSE_O(mmu_cause),
         .SF_I(sf_now ? sf_typ : 2'b00), .SFASID_I(exma_d[8:0]),
@@ -809,7 +819,14 @@ module core #(
     wire fresh_md = mmu_done && md_mio && !d_md;
     wire pa_now_c = md_pv || fresh_md;
     assign pa_wait = idex_v && idex_mem && !pa_now_c;
-    assign req_md  = idex_v && idex_mem && !md_mio && !md_pv && !d_md
+    // !flush: req_mmu carries this gate too. Issuing a D translation on a
+    // DONE edge that is also a flush edge orphaned the walk (mmu accepts at
+    // S_RESP, but md_mio<=flush?0 clears the flag and d_md's !mmu_done
+    // forces 0 on that edge): mmu_rdy=1 mid-walk then let req_mmu fire (and
+    // be silently dropped by the walker), and the orphan's DONE was
+    // owner-misrouted to the fetch -> PA/VA mismatch (t04 session-30:
+    // fetch of 0x17b8 refilled from PA 0x80000040).
+    assign req_md  = !flush && idex_v && idex_mem && !md_mio && !md_pv && !d_md
                       && !sf_now && !sf_h && mmu_rdy;
 
     always @(posedge clk or posedge rst) begin
@@ -1138,10 +1155,11 @@ module core #(
     always @(posedge clk or posedge rst)
         if (rst) sf_h <= 1'b0; else sf_h <= sf_now;
 
-    // effective D-side mode: MPRV ? MPP : priv
-    wire [1:0] mpp_mode = (mstatus[12:11] == 2'b11) ? 2'd0 :
-                          (mstatus[12:11] == 2'b01) ? 2'd1 : 2'd2;
-    wire [1:0] mode_d   = mstatus[17] ? mpp_mode : mmu_mode;
+    // effective D-side mode: MPRV ? MPP : priv (permission bits post-edge,
+    // same-edge CSR visibility -- see mstatus_eff note at the mmu instance)
+    wire [1:0] mpp_mode = (mstatus_eff[12:11] == 2'b11) ? 2'd0 :
+                          (mstatus_eff[12:11] == 2'b01) ? 2'd1 : 2'd2;
+    wire [1:0] mode_d   = mstatus_eff[17] ? mpp_mode : mmu_mode;
 
     // ------------------------------------------- single-MMU shared REQ port
     // mmu0 has ONE request port (the reference design shape: req/ready +
@@ -1180,6 +1198,14 @@ module core #(
     wire [31:0] mstatus_wv  = (mstatus_new[12:11] == 2'b10)
                             ? ((mstatus_new & ~32'h1800) | 32'h0000)  // 10 -> U
                             : mstatus_new;
+    // same-edge translation-permission view (mirrors the flop below exactly)
+    wire        csr_tx      = csr_wr_attempt && !csr_illegal;
+    assign mstatus_eff =
+        (csr_tx && x_csr == 12'h300) ? ((mstatus & ~MSTATUS_WMASK) | mstatus_wv) :
+        (csr_tx && x_csr == 12'h100) ? ((mstatus & ~SSTATUS_MASK)
+                                        | (csr_wv & SSTATUS_MASK)) : mstatus;
+    assign satp_eff    = (csr_tx && x_csr == 12'h180)
+                       ? (csr_wv & 32'hFFCFFFFF) : satp_r;   // F12 mask as flop
     always @(posedge clk or posedge rst) begin
         if (rst) begin
             priv <= PM; mstatus <= 32'h0; medeleg <= 32'h0; mideleg <= 32'h0;

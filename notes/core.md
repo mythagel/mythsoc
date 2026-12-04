@@ -22,12 +22,15 @@ csr_list.py (CSR addresses), misa.py (misa reset).
   1-AHEAD: REQ may be asserted during the prior DONE cycle -> sustained
   1 translation/cyc on hits. IF must pipeline PC and hold the in-flight VA
   through the walk (1 outstanding). SF held pending if it races a walk.
-- **rtl/l1_i.v** — 4 KiB I-cache, WB RO master (m0). 28 checks.
-  In : REQ, PA, INVAL   Out: DONE, DATA   hit 1 cyc (sustained 1/cyc); miss 3;
-  INVAL flushes all. 1 outstanding on the miss path.
-- **rtl/l1_d.v** — 4 KiB D-cache, write-through no-allocate, WB RW master (m1).
-  24 checks. In : REQ, PA, WEN, WDAT   Out: DONE, DATA
-  load hit 1 (sustained 1/cyc); load miss / store 3. 1 outstanding.
+- **rtl/l1_i.v** — 4 KiB I-cache (128 x 32B lines), WB RO master (m0).
+  34 checks. In : REQ, PA, INVAL   Out: DONE, DATA
+  hit 1 cyc (sustained 1/cyc); miss = full-line fill (8 reads) 17 cyc.
+  INVAL flushes all (core holds it until idle). 1 outstanding on the miss path.
+- **rtl/l1_d.v** — 4 KiB D-cache (128 x 32B lines), write-through
+  no-allocate stores, WB RW master (m1).
+  46 checks. In : REQ, PA, WEN, WDAT, SEL   Out: DONE, DATA
+  load hit 1 (sustained 1/cyc; any line word after fill); load miss fill 17;
+  store 3 (hit merges PA[4:2] word by SEL lanes + WT; device pass-through 3).
 
 ## Core structure — one module rtl/core.v, sub-blocks
 1. **regfile** — 32×32; 3 read (ID) + 2 write (MA, WB); same-cycle conflict → MA (older) wins. x0 hardwired 0.

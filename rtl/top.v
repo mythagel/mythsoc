@@ -31,8 +31,8 @@
 module top #(
     parameter ROM_HEX  = "tb/t_fw_demo.hex",  // synthesized into the BRAM ROM
     parameter integer ROM_DEPTH = 8192,       // ROM words (synth variant: small)
-    parameter integer LINES_I = 1024,         // I$ lines (synth variant: 64)
-    parameter integer LINES_D = 1024,         // D$ lines (synth variant: 64)
+    parameter integer LINES_I = 128,          // I$ 32B lines (synth: 8 = 256B)
+    parameter integer LINES_D = 128,          // D$ 32B lines (synth: 8 = 256B)
     parameter integer TLB_L1W = 4,            // TLB ways (synth variant: 2/2)
     parameter integer TLB_L2W = 8,
     parameter integer TLB_L1S = 4,            // TLB sets (synth variant: 2/8)

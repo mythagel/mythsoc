@@ -1,5 +1,75 @@
 # progress
 
+## 2026-12-04 (session 30) - t04 regression hunt (session-29 L1 restructure)
+- REPRO (make t04): FAIL FW-timeout @ 800k cyc (WDT), no marker. State:
+  priv=S scause=12 sepc=6c, mcause=15 mepc=17c8 (= m_shim `sw t0,8(t2)`,
+  t2=_sav_m=0x80005840; mtval=80005848). dram[16]=4 [17]=15 [18]=80005848
+  [19]=17c4 -> trap #4 = chk52 (VA_U load pf 13) entry; its m_shim save
+  store to the IDENTITY-MAPPED 4M page (VA[31:22]=0x200, pt0[0x200] =
+  V|R|W|X|A|D -- can never fault) took cause 15 -> save storm (each
+  re-entry faults in the prologue; records frozen).
+- Analysis: wb_ic ACK/RDAT routing is sound (per-slave 1-owner sm[];
+  ack-in-order). Fault must be a spurious mmu verdict on the D request.
+- tb/tb_fw.v +DMON/+FMON/+FETMON iterations: FMON logs D-side mmu REQs,
+  PTE walk reads, TLB fills, dumps L1/L2 + stops at the FIRST mmu FAULT
+  with va_r[31:22]==0x200. (FMON kept; FETMON window-dump removed.)
+- +MMON boot-phase observation: .bss clear = ~31k D REQs (satp=0 m0) --
+  normal; storm is much later (repro1 hit it before 800k cycles).
+- STORM ROOT CAUSE (FETMON per-edge dump @t=0x6eae0..0x6eafe): req_md fired
+  on an mmu DONE edge that was ALSO a flush edge (I-DONE + store-PF trap
+  same cycle). mmu accepts the D REQ at the S_RESP 1-AHEAD edge, but
+  md_mio<=flush?0 clears ownership and d_md's `&& !mmu_done` forces 0 ->
+  untracked ORPHAN walk. mmu_rdy=1 mid-walk then let req_mmu fire (silently
+  dropped: REQ only latches in S_IDLE/S_RESP), and the orphan's DONE was
+  owner-routed to the live mio fetch -> VA/PA mispairing: fetch of 0x17b8
+  refilled from PA 0x80000040 (DRAM trap-record line) -> instr 0x1 at
+  m_shim -> cause-2, mret mid-handler with stale t2 -> cause-15 save storm.
+- FIX 1 (rtl/core.v): `req_md` gated with !flush (req_mmu already had it;
+  symmetry). Storm gone; residual FAIL chk(24) (dram[0]=80000018).
+- chk(24) ROOT CAUSE: same-edge CSR visibility race. 32B I$ lines put
+  `csrs sstatus,SUM` (0xbec) and the next `lw VA_U` (0xbf0) in ONE line ->
+  no fill bubble: csrs sits in MA (mstatus commits at edge M0) exactly
+  while the lw in EX issues req_md (mmu latches REQ_I at that same edge
+  and the hit/walk check samples the PRE-edge SUM_I=0) -> spurious
+  cause-13 on the first SUM load. HEAD escaped only because 16B lines
+  split 0xbec/0xbf0: the refill bubble delayed the request past commit.
+- FIX 2 (rtl/core.v): mmu REQ permission inputs take post-edge-EFFECTIVE
+  values: mstatus_eff/satp_eff mux in the committing csr_wr_attempt's new
+  value (mirrors the flop: 0x300 merge, 0x100 SSTATUS-masked merge, 0x180
+  FFCFFFFF) when a write to mstatus/sstatus/satp lands on the request
+  edge; mode_d/MPP read mstatus_eff too. priv changes cannot hit the
+  window (trap/xret redirect => flush gates both REQs). No issue-gate
+  delay => no deadlock vs csrs-held-in-MA under pa_wait.
+- STATUS: t04 PASS (wall ~5 min, ends ~t=0x6fxxx). Fixes are core.v-only;
+  l1_i/l1_d/wb_ic paths audited sound (fills returned correct data; the
+  corrupt DONE paired a mis-issued REQ).
+
+## 2026-12-04 (session 29)
+- L1 RESTRUCTURE: 32-BYTE LINES (user spec: 4 KiB total, line = 32B = 8
+  words). Both l1_i and l1_d: LINES param now counts 32B lines (default
+  128). Geometry LB=$clog2(LINES): index PA[LB+4:5], word-in-line PA[4:2],
+  tag PA[31:LB+5] (20b @ LB=7). Lines never cross a 4KiB page (32B|4KiB).
+- l1_d.v: load miss = FULL fill (8 sequential WB B4 reads; fill_r/wc,
+  per-beat word write, requested word captured at its beat, v/tag on last
+  beat) -> 1-cyc slave lat 17 (=3+2*7; DELAY=2: 25). Store: unchanged
+  no-allocate WT single write (lat 3); hit merges SEL lanes into
+  mem[idx][PA[4:2]] word. Device PAs strict pass-through (ADR keeps
+  PA_I[1:0]; fills force {adr_r[31:5],wc,2'b00}).
+- l1_i.v: same fill (unconditional, I$ never sees device PAs); INVAL_I
+  unchanged (core holds inval_p until idle -> long fills covered).
+- tb_l1_d 46 checks GREEN (fill beat log, same-line word hits, byte-merge
+  BEEF0002->ABEF0002, no-alloc via 8 STBs, mid-fill rst, device/ROM, b2b
+  incl. same-line word switch). tb_l1_i 34 checks GREEN (17/25 lat, set-
+  independent addrs, same-line hits, b2b).
+- Param sites: core.v/soc.v/top.v LINES_I/D=128; Makefile CACHE_LINES=8
+  (board 256B = 8x32B, byte-parity); tb_soc_sdram G_LN 128/8.
+- tools/cache_geom.py: idx/word/tag/line-base calculator (all tb addrs
+  planned with it; never by hand).
+- REGRESS: all green EXCEPT t04 (Sv32 battery): trap storm inside
+  m_hnd_c -- handler's own dram store (VA 0x80005848) takes spurious
+  cause-15 (store PF) while MPRV=1; dram[16]=4 [17]=15 [18]=80005848
+  [19]=17c4; stuck priv=S, scause=12 sepc=6c. INVESTIGATING (+MMON).
+
 ## 2026-12-03 (session 28)
 - SINGLE-MMU MERGE (reverses 2026-12-01 dual-instance verdict; topology ref
   = ~/dev/project/MMU: one req/ready port, one TLB, one PTW per hart).

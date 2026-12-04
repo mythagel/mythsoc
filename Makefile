@@ -406,9 +406,9 @@ PNR_FREQ ?= 20
 LPF      := lpf/mythrv32-5a-75b-v82.lpf
 ROM_IMG  ?= tb/t_fw_stub.hex
 # Synthesis-variant geometry (FF budget on LFE5U-25F; see notes/synth.md).
-# Simulation keeps RTL defaults (8192-word ROM, 1024-line caches).
+# Simulation keeps RTL defaults (8192-word ROM, 128 x 32B-line caches).
 ROM_DEPTH  ?= 1024        # ROM words; ROM_IMG must fit
-CACHE_LINES ?= 64         # L1 lines per cache (I and D)
+CACHE_LINES ?= 8          # L1 lines per cache (32B lines; 8 = 256B byte-parity)
 TLB_L1W  ?= 2             # TLB L1 ways (25K budget; see notes/synth.md)
 TLB_L2W  ?= 2             # TLB L2 ways
 TLB_L1S  ?= 2             # TLB L1 sets (hit mux depth = sets x payload)
