@@ -60,6 +60,8 @@ _start:
     sw    x2, 36(x1)              # DRAM[9]  = uart irq count
     sw    x2, 40(x1)              # DRAM[10] = msip done
     li    x3, 0x10000000
+    li    x2, 0x03
+    sb    x2, 2(x3)               # UART FCR: FIFO on, trigger=1 (bit1 rx-rst)
     li    x2, 1
     sb    x2, 1(x3)               # UART IER = 1 (DR irq)
     li    x2, 0x800

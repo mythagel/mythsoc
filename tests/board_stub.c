@@ -20,13 +20,13 @@ uint32_t _sav_s[16]     __attribute__((aligned(16)));
 
 #define UART_BASE 0x10000000u
 #define U_RBR     (UART_BASE + 0x0u)
-#define U_LSR     (UART_BASE + 0x7u)
+#define U_LSR     (UART_BASE + 0x5u)
 #define CLINT     0x02000000u
 #define MTIMELO   (CLINT + 0xBFF8u)
 
 static void tx(uint8_t c)
 {
-    while (!(rd8(U_LSR) & 0x20u))    // TEMT: THR empty (RTL drops busy writes)
+    while (!(rd8(U_LSR) & 0x40u))    // TEMT (bit6): end of previous frame
         ;
     wr8(U_RBR, (uint32_t)c);
 }

@@ -58,6 +58,7 @@
 #define CL_MTIP     0x02007000u
 #define CL_MTIME    0x0200BFF8u
 #define UART_THR    0x10000000u
+#define UART_FCR    0x10000002u
 #define UART_IER    0x10000001u
 
 // Stacks/save-areas (layout/offsets fixed in fw_entry.S / fw_traps.S)
@@ -214,7 +215,7 @@ static void s_wait3(void)
 // (src3) fires as the next commit (M beats S) with epc = csrs+4 -> mode 2
 // mret re-executes the csrs; its retire (SIE=1, no branch) is the S1 entry.
 // -> wait S1 -> s_wait2 (arms stimecmp + MTIP) -> arm M timer (mtimecmp =
-// mtime+30; mode 4 retargets to after_s in M mode) -> s_wait3: diverted.
+// mtime+120; mode 4 retargets to after_s in M mode) -> s_wait3: diverted.
 // NB: s_wait2's spin must be 3 distinct instructions (lw; op; bne): int_fire
 // needs a NON-branch clean retire (spec: no branch that cycle); a 2-instr
 // lw+bnez loop only commits branches, which masks seip for a whole deadline
@@ -227,10 +228,15 @@ static void s_phase(void)
     wr32(CL_MSIP, 1);                    // M-from-S (src3): taken right here
     while (dram[100] < 1) ;             // S1 (sstip) consumed
     s_wait2();                          // S2+S3: src10 & src6 (order = timing)
-    // Arm M timer (S->M return): mtimecmp = mtime + 30
+    // Arm M timer (S->M return): mtimecmp = mtime + 120.
+    // NB: the lead MUST exceed (read->arm-write retire ~15 cyc: four WB
+    // stores through ma_wait) + (tail drain to s_wait3 ~10) + PLIC latency.
+    // With t+30 the match lands WHILE the arm stores are still retiring:
+    // meip overlaps the s_phase tail and int_fire legitimately wins on a
+    // clean non-branch retire before the `j s_wait3` (epc = the j itself).
     t = rd32(CL_MTIME);
     wr32(CL_MTC_OV, 0);                 // mtimecmp_hi=0 + stimecmp_lo=0 (S stays clear)
-    wr32(CL_MTC_LO, t + 30);
+    wr32(CL_MTC_LO, t + 120);
     s_wait3();                          // (diverted by M entry, src7)
 }
 
@@ -407,7 +413,8 @@ int main(void)
     wr32(PLIC_EN1, 0x444u);                       // ctx1=S: src 2,6,10
     wr32(PLIC_THR0, 0);
     wr32(PLIC_THR1, 0);
-    // ---- UART: IER = 1 (DR irq; bit1 THRE never set) ----
+    // ---- UART: FCR (FIFO on, trigger 1, rx-reset) then IER = 1 (DR irq) ----
+    wr8(UART_FCR, 0x03);
     wr8(UART_IER, 1);
     // ---- CSR: enables, then MIE=1 (intake from here on) ----
     csr_write(0x304, 0xA00u);                     // mie: MEIP(b11)|SEIP(b9)

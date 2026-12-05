@@ -77,19 +77,35 @@ Notification: eip_m -> hart meip, eip_s -> hart seip (mip/sip bits), 1 bit each.
           parameter MTIME_PERIOD (default 1))
 Interrupts to PLIC sources 3,2,7,6,11,10 per table above. All level-driven.
 
-## 5. 16550 UART (base 0x1000_0000), 115200 8N1 default
+## 5. 16550 UART (base 0x1000_0000), NS16550A-compatible (session 31 rewrite)
 
-Standard 16550 registers (offset 0, byte addressing; LW/SW OK, unaligned OK via sel):
-  0 RX FIFO (64) / 1 THRU IER / 2 IIR+FIFO (read), LCR (write) / 3 SCR /
-  4 MSR (read-only: THD=1, TEMT=1 always) / 5 MSR scratch (RW) /
-  7 LSR: bit0 DR, bit5 TEMT, bit6 THRE (always 1)
-  FIFO enable via FCR (offset 2 write): bit0 reset, bit1 tx empty, bit2 rx reset,
-  bits[7:6] rx trigger (1/2/3/4), [5:4] tx empty level (1/8/16/28)
-IRQ: level = (FIFO enabled & rx count > 0) | (IER bit1 THRE & THRE) | (IER bit0 DR & DR).
-UART->PLIC source 1. RX: async sampling, 3-vote. TX: shift, TXE/THRE levels.
-Parameters: BAUD, UART_CLK_DIV (clk = sysclk). Sim default: div=1, baud=1 (fast);
-board: div for 115200 @ 25 MHz? board clock 25 MHz: div 217 -> use 115200/25e6.
-TB: div=1, bit time 16.
+Ported architecture of the opencores reference (~/dev/project/uart16550,
+Jacob Gorban spec rev 0.6 = source of truth; notes/uart_fix.md). WB B4
+slave kept: grp4=ADR[2] aligned 4-register window, per-SEL-lane gating
+of writes AND side-effecting reads; DAT_O+ACK 1 cycle after STB.
+
+Registers (byte offsets, DLAB=LCR[7] reroutes 0/1):
+  0 RBR(R, pops RFIFO) / THR(W) / DLL(DLAB)
+  1 IER(DLAB: DLM): [3:0] = RDA|THRE|RLS|MSI
+  2 IIR(R): {4'b1100, code} none=C1h RLS=C6h RDA=C4h THRE=C2h TI=CCh MS=C0h
+    FCR(W): bit0 ignored, bit1=RX-fifo reset, bit2=TX-fifo reset,
+    [7:6]=RX trigger 1/4/8/14 (reference decode, spec 4.4 — NOT the
+    datasheet [5:4]). Reset C0h -> FW must program trigger before RDA.
+  3 LCR: WLS[2:0] 5..8 bits, NB, PE/PS/SS, BC(break); DLAB=bit7
+  4 MCR(W; reads 0): DTR RTS OUT1 OUT2 LOOP
+  5 LSR(R/W-clear): DR OE PE FE BI THRE TEMT error-in-fifo
+  6 MSR(R, clear-on-read): delta[3:0] on loopback-effective pin change,
+    status[7:4]; no modem pads -> inputs tied 1, idle F0h
+  7 SCR
+
+RX: 2-FF sync, x16 baud tick, start confirm mid-bit, all samples at bit
+center; RFIFO 16 deep with per-entry {BI,PE,FE}; overrun on full+push.
+TX: TFIFO 16 + shifter, parity/stop gen, BC forces 0. Loopback MCR[4]:
+tx_d->rx internally, pad stays 1. INT_O level -> PLIC source 1.
+Divisor latch 16b: DL=round(CLK_FREQ/(16*BAUD)) at reset (deviation:
+ref resets 0) so pre-driver output works; DLL write restarts counter.
+Params: CLK_FREQ, BAUD. Sim (tb_soc/tb_fw): CLK_FREQ=100, BAUD=20 ->
+DL clamps to 1 -> 16-cycle bit time; board: 20 MHz/115200 -> DL=11 (-1.36%).
 
 ## 6. Wishbone B4 interconnect (wb_ic) — FINAL protocol
 

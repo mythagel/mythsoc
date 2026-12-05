@@ -1,5 +1,25 @@
 # progress
 
+## 2026-12-05 (session 31) - 16550 NS16550A rewrite: full pass
+- rtl/16550.v rewritten against opencores reference (see notes/uart_fix.md
+  for map/deviations). tb_16550: 84 checks GREEN. Consumers updated:
+  tb_soc.v/tb_soc_fw.S (16-cycle bit, FCR=0x03 before IER), t03 (FCR trig
+  write), t05 (trigger/THRE semantics ALL PASS), board_stub/demo (LSR
+  0x5 idle). board_sim GREEN (stale t_fw_stub.hex order-only trap: rebuild
+  hex after .c edits).
+- t03 chk49 hunt: added wr8(FCR) shifted layout and exposed s_phase arm
+  race: mtimecmp=t+30 lead < arm-path retire time (4 WB stores ~6 cyc
+  each through ma_wait) -> meip overlaps tail, int_fire legitimately
+  fires on clean non-branch retire BEFORE the unresolved `j s_wait3`
+  (mepc = the j). RTL sound; test lead raised to t+120 (deterministic:
+  s_wait3 spin is non-terminating). t03 PASS.
+- FORENSICS LESSON: first VCD pass decoded a STALE tb/t_fw_t03.hex run
+  against the current elf -> phantom "-2 word line corruption" in s_shim
+  region. Sync-check hex vs bin (word-by-word) BEFORE analyzing traces.
+  Makefile chain is correct; the staleness came from hand-run vvp from
+  an older tree state.
+- Full regress rerun pending this session's edits (launch: make regress).
+
 ## 2026-12-04 (session 30) - t04 regression hunt (session-29 L1 restructure)
 - REPRO (make t04): FAIL FW-timeout @ 800k cyc (WDT), no marker. State:
   priv=S scause=12 sepc=6c, mcause=15 mepc=17c8 (= m_shim `sw t0,8(t2)`,

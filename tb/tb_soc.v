@@ -38,7 +38,8 @@ module tb_soc;
         begin passes = passes + 1; $display("PASS: %0s", s); end
     endtask
 
-    // sim sizes: ROM 8 KiB, DRAM 256 KiB, UART fast (DIV = 100/20 = 5).
+    // sim sizes: ROM 8 KiB, DRAM 256 KiB, UART: CLK 100 / BAUD 20 -> DL=1,
+    // bit time 16 clk.
     soc #(.ROM_DEPTH(2048), .ROM_HEX("tb/tb_soc_fw.hex"), .RAM_DEPTH(65536),
           .UART_CLK(100), .UART_BAUD(20)) dut (
         .clk(clk), .rst(rst),
@@ -67,12 +68,12 @@ module tb_soc;
     always @(uart_txd) $display("PROBE txd  t=%0t -> %b (loop=%b)", $time, uart_txd, loop);
     always @(rxd_t)    $display("PROBE rxd_t t=%0t -> %b (loop=%b)", $time, rxd_t, loop);
 
-    // RX bit driver: 1 bit per 5-cycle baud tick (DIV)
+    // RX bit driver: NS16550A bit time = 16 clk (DL=1 at these params)
     task send_bit(input b);
         begin
             @(negedge clk);
             rxd_r = b;
-            repeat (4) @(negedge clk);
+            repeat (15) @(negedge clk);
         end
     endtask
 

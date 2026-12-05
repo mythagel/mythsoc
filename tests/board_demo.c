@@ -28,12 +28,12 @@ uint32_t _sav_s[16]      __attribute__((aligned(16)));
 
 #define UART_BASE 0x10000000u
 #define U_RBR     (UART_BASE + 0x0u)   // read = pop RX FIFO, write = THR
-#define U_LSR     (UART_BASE + 0x7u)   // bit0 DR, bit5 TEMT, bit6 THRE
+#define U_LSR     (UART_BASE + 0x5u)   // bit0 DR, bit5 THRE, bit6 TEMT
 
 static void tx(uint8_t c)
 {
-    while (!(rd8(U_LSR) & 0x20u))     // wait TEMT (t05 lesson: THR writes
-        ;                              // while busy are dropped by the RTL)
+    while (!(rd8(U_LSR) & 0x40u))     // wait TEMT: one frame at a time
+        ;                              // (TFIFO would queue, keep it simple)
     wr8(U_RBR, (uint32_t)c);
 }
 

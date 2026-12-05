@@ -18,10 +18,11 @@
 // rtl/plic.v (prio src 1..16 only, d_en ADR[6:2]==0, claim ignores
 // threshold, complete re-arms level gateway), rtl/wb_ic.v (region decode).
 //
-// UART pacing (tb_fw DIV = 100/20 = 5 cyc/bit): roundtrip ~60 cyc/byte;
-// THR writes are gated on TEMT -- the RTL drops writes while tx_busy
-// (16550.v:173), and TEMT is true but pending for <=1 tick after a write,
-// so a TEMT poll always follows the previous roundtrip (>=50 cyc) first.
+// UART pacing (tb_fw: CLK 100 / BAUD 20 -> divisor DL=1, bit = 16 clk):
+// roundtrip ~330 cyc/byte (TX 10 bits + RX 10 bits). THR writes are queued
+// in the 16-byte TX FIFO (never dropped); TEMT still marks true end-of-stop.
+// Note: NS16550A char-timeout IRQ (IER[0] + data in FIFO ~640 cyc idle) is
+// real behaviour -- "no irq" polls must stay well under one timeout window.
 //
 // ecall at E9b: mepc = ecall pc (same convention t04 verified) -> the
 // handler adds 4. MIE/mie/sie stay 0: the interrupt fabric is exercised at
@@ -47,16 +48,15 @@
 #define P_THR0      (PLIC_BASE + 0x00200000u)
 #define P_CLAIM0    (PLIC_BASE + 0x00200004u)
 
-#define U_RBR       (UART_BASE + 0x0u)   // read = pop FIFO; write = THR
-#define U_IER       (UART_BASE + 0x1u)
-#define U_IIR       (UART_BASE + 0x2u)
-#define U_FCR       (UART_BASE + 0x2u)
-#define U_LCR       (UART_BASE + 0x3u)
-#define U_MSR       (UART_BASE + 0x4u)   // RO 0x9F
-#define U_SCR       (UART_BASE + 0x5u)
-#define U_LSR       (UART_BASE + 0x7u)
-
-static uint32_t rd8(uint32_t a) { return *(volatile uint8_t *)a; }
+#define U_RBR       (UART_BASE + 0x0u)   // RBR/THR/DLL
+#define U_IER       (UART_BASE + 0x1u)   // IER/DLM
+#define U_IIR       (UART_BASE + 0x2u)   // IIR (RO)
+#define U_FCR       (UART_BASE + 0x2u)   // FCR (WO): [7:6] trig, 1=rx-rst, 2=tx-rst
+#define U_LCR       (UART_BASE + 0x3u)   // [7]=DLAB
+#define U_MCR       (UART_BASE + 0x4u)   // writes only; reads 0
+#define U_LSR       (UART_BASE + 0x5u)   // [5]=THRE [6]=TEMT
+#define U_MSR       (UART_BASE + 0x6u)   // idle = 0xF0 (no modem pads)
+#define U_SCR       (UART_BASE + 0x7u)
 
 // poll until (rd(a) & mask) == want, bounded (fail-fast, never livelock)
 static int poll8(uint32_t a, uint32_t mask, uint32_t want, uint32_t budget)
@@ -194,8 +194,12 @@ int main(void)
     chk(19, rd32(PLIC_BASE + 0x003FFFFCu) == 0u);   // last PLIC word reserved
     wr32(PLIC_BASE + 0x00400000u, 7u);              // outside PLIC -> null
     chk(20, rd32(PLIC_BASE + 0x00400000u) == 0u);
-    chk(21, (rd32(UART_BASE + 0xFFCu) >> 24) == (rd8(U_LSR) & 0xFFu));
-    // same LSR via word lane 3 (grp4 window) and byte lane read
+    {
+        uint32_t a21 = (rd32(UART_BASE + 0xFFCu) >> 8) & 0xFFu,
+                 b21 = rd8(U_LSR) & 0xFFu;
+        chk(21, a21 == b21);
+    }
+    // same LSR via word lane 1 (grp4 window: MCR,LSR,MSR,SCR) and byte read
     chk(22, rd32(UART_BASE + 0x1000u) == 0u);       // outside UART -> null
     chk(23, rd32(0x80400000u) == 0u);               // outside DRAM -> null
 
@@ -205,13 +209,19 @@ int main(void)
     chk(24, rd8(U_SCR) == 0x5Au);
     wr8(U_SCR, 0x00u);
     chk(25, rd8(U_SCR) == 0x00u);
-    chk(26, rd8(U_MSR) == 0x9Fu);                   // RO: THD|TEMT pattern
-    wr8(U_IER, 0xFFu);                              // bits [1:0] only exist
-    chk(27, rd8(U_IER) == 0x03u);
+    chk(26, rd8(U_MCR) == 0x00u && rd8(U_MSR) == 0xF0u); // MCR WO; MSR idle pads
+    wr8(U_IER, 0xFFu);                              // bits [3:0] only exist
+    chk(27, rd8(U_IER) == 0x0Fu);
     wr8(U_IER, 0x00u);
     chk(28, rd8(U_IER) == 0x00u);
-    wr8(U_LCR, 0xABu);
-    chk(29, rd8(U_LCR) == 0xABu);                   // latched, readable
+    wr8(U_LCR, 0x83u);                              // DLAB: 0/1 -> DLL/DLM
+    wr8(U_IER, 0x12u);                              // DLM first (spec 4.9)
+    wr8(U_RBR, 0x34u);                              // DLL: counter restarts
+    chk(29, rd8(U_RBR) == 0x34u && rd8(U_IER) == 0x12u &&
+             rd8(U_LCR) == 0x83u);                  // latched, readable
+    wr8(U_IER, 0x00u);                              // restore DL=1 (DLM first)
+    wr8(U_RBR, 0x01u);
+    wr8(U_LCR, 0x03u);                              // normal map, 8N1
     chk(30, (rd8(U_LSR) & 0x60u) == 0x60u);         // THRE+TEMT idle
     chk(31, (rd8(U_LSR) & 0x01u) == 0u);            // DR clear (FIFO empty)
     chk(32, (rd8(U_IIR) & 0x07u) == 1u);            // "no interrupt" id
@@ -220,8 +230,8 @@ int main(void)
     chk(33, rd8(U_SCR) == 0x77u);
 
     // ================================================================= E6a
-    // loopback (harness +LOOP muxes txd->rxd; DIV=5 -> ~55 cyc/byte)
-    chk(34, poll8(U_LSR, 0x20u, 0x20u, 4000u));     // TEMT idle
+    // loopback (harness +LOOP muxes txd->rxd; DL=1 -> ~330 cyc roundtrip)
+    chk(34, poll8(U_LSR, 0x40u, 0x40u, 4000u));     // TEMT idle
     wr8(U_RBR, 0xA5u);                              // THR: start TX
     chk(35, poll8(U_LSR, 0x01u, 0x01u, 4000u));     // byte came back
     chk(36, rd8(U_RBR) == 0xA5u);
@@ -229,43 +239,46 @@ int main(void)
 
     static const uint32_t msg[3] = {0x52u, 0x56u, 0x57u};   // 'R','V','W'
     for (i = 0; i < 3; i++) {
-        chk(38 + i, poll8(U_LSR, 0x20u, 0x20u, 4000u));     // TX free
+        chk(38 + i, poll8(U_LSR, 0x40u, 0x40u, 4000u));     // TX free
         wr8(U_RBR, msg[i]);
-        // Gate on TEMT (full stop-bit tick done), NOT DR: DR has been 1 since
+        // Gate on TEMT (stop bit fully out), NOT DR: DR has been 1 since
         // byte 0 (no pops in this loop) and cannot prove THIS byte arrived.
-        // TEMT sets on the same tick edge as rx_push (16550.v:100/165) ->
-        // after TEMT, the loopback byte is guaranteed in the RX FIFO.
-        chk(41 + i, poll8(U_LSR, 0x20u, 0x20u, 4000u) && (rd8(U_LSR) & 0x01u));
+        // TEMT sets at end-of-stop; the loopback RX byte lands right after.
+        chk(41 + i, poll8(U_LSR, 0x40u, 0x40u, 4000u) && (rd8(U_LSR) & 0x01u));
     }
     chk(44, rd8(U_RBR) == 0x52u);                   // FIFO in-order pop
     chk(45, rd8(U_RBR) == 0x56u);
     chk(46, rd8(U_RBR) == 0x57u);
 
     // ================================================================= E6b
-    // RX trigger level gates the uart->PLIC irq (src1): trig=2
-    wr8(U_FCR, 0x40u);                              // fcr[7:6]=01 -> level 2
+    // RX trigger level gates the uart->PLIC irq (src1): trig=4
+    wr8(U_FCR, 0x40u);                              // fcr[7:6]=01 -> level 4
     wr8(U_IER, 0x01u);                              // DR irq enable
     wr32(P_PRIO0 + 4u, 1u);                         // prio[1] = 1
     wr32(P_EN0, 2u);                                // ctx0 enable src1
     wr32(P_THR0, 0u);
-    // Drain residual IP1: E5's IER=0xFF blip (ier[1] -> irq level high, see
-    // 16550.v:203) latched src1 -- gateways latch IP regardless of enable,
-    // and IP is held until claimed (PLIC spec 4). Without this, chk48's
-    // "no irq at fcnt=1" can never see PENDING clear.
+    // Drain residual IP1: E5's IER=0xFF blip (ier[1] THRE -> irq level high)
+    // latched src1 -- gateways latch IP regardless of enable, and IP is held
+    // until claimed (PLIC spec 4). Without this, chk48's silent-IRQ check
+    // can never see PENDING clear.
     if (rd32(P_CLAIM0) == 1u)
         wr32(P_CLAIM0, 1u);                         // complete: level low now
     wr8(U_RBR, 'a');
     chk(47, poll8(U_LSR, 0x01u, 0x01u, 4000u));     // 1st char in FIFO
-    chk(48, poll32(P_PENDING, 2u, 0u, 2000u));      // fcnt=1 < trig: NO irq
-    chk(49, poll8(U_LSR, 0x20u, 0x20u, 4000u));     // TX free
+    // Short window: the char-timeout IRQ (~640 cyc idle with data pending)
+    // is legitimate 16550 behaviour, so "no IP" must be proven fast.
+    chk(48, poll32(P_PENDING, 2u, 0u, 20u));        // fcnt=1 < trig: NO irq
     wr8(U_RBR, 'b');
-    chk(50, poll32(P_PENDING, 2u, 2u, 4000u));      // fcnt=2 >= trig: IP1
+    wr8(U_RBR, 'c');                                // TX FIFO queues these
+    chk(49, poll8(U_LSR, 0x40u, 0x40u, 4000u));     // TX free
+    wr8(U_RBR, 'd');
+    chk(50, poll32(P_PENDING, 2u, 2u, 4000u));      // fcnt=4 >= trig: IP1
     chk(51, rd32(P_CLAIM0) == 1u);                  // claim src1
     chk(52, (rd32(P_PENDING) & 2u) == 0u);          // claim cleared + disarmed
     wr32(P_CLAIM0, 1u);                             // complete -> re-arm
     chk(53, poll32(P_PENDING, 2u, 2u, 2000u));      // level high -> re-pend
-    wr8(U_FCR, 0x01u);                              // RX FIFO reset (IIR bit0
-    chk(54, poll8(U_LSR, 0x01u, 0x00u, 2000u));     // was 1: mode on) -> DR 0
+    wr8(U_FCR, 0x03u);                              // trig=1 + RX FIFO reset
+    chk(54, poll8(U_LSR, 0x01u, 0x00u, 2000u));     // drained -> DR 0
     chk(55, rd32(P_CLAIM0) == 1u);                  // claim the latched IP
     wr32(P_CLAIM0, 1u);                             // complete; level now low
     chk(56, poll32(P_PENDING, 2u, 0u, 2000u) && rd32(P_CLAIM0) == 0u);
