@@ -205,3 +205,67 @@ F18. FETCH HOLE AFTER FLUSH WHILE AN I-MMU WALK IS IN FLIGHT (core.v
   Bare<->Sv32 changes take effect immediately - they do, no cache used
   in Bare ✓).
 - medeleg bits 10/14 writable: WARL subset choice permitted.
+
+## Session 32 additions (2026-12-12)
+
+F19. CLOCKGEN OUTPUT 20 MHz vs design.md sec.1 "25 MHz sysclk" (doc/param
+     mismatch; NOT a range violation). Verified via specs/clock_gen.html
+     formulas (tools/clk_calc.py): top.v ki=5 fb=4 op=30 -> f_pfd=5 MHz,
+     f_vco=600 MHz (400-800 OK), f_out=25/5*4=20 MHz (3.125-400 OK).
+     Stale 25 MHz assumptions: top.v POR comment "~2.6 ms" (actual
+     65536/20MHz = 3.28 ms), LED "~1.49 Hz" (actual 20e6/2^24 = 1.19 Hz).
+     design.md sec.5 UART DL=11 @20 MHz (-1.36%) matches reality; top.v
+     UART_CLK=20_000_000 consistent. DECISION NEEDED: CLKFB_DIV 4->5 gives
+     25 MHz (VCO 750, in range) per design.md sec.1 target; else update
+     design.md sec.1 + top.v comments. SDRAM tb/sdram_params.vh @25 MHz
+     becomes CONSERVATIVE at 20 MHz (safe: T_INIT 5000 cyc = 250 us >= 200 us).
+
+F20. clk_locked WIRED BUT UNUSED (top.v). POR counter starts on the first
+     clk_i edge, before PLL lock (PLLRST_ENA=DISABLED). Safe in practice
+     (EHXPLLL lock << 3.28 ms POR), but gating rst |= ~clk_locked is
+     strictly more robust. Dead signal today.
+
+Lint triage (verilator -Wall; no code changes warranted):
+- WIDTHTRUNC/WIDTHEXPAND array-index (plic.v, 16550.v DL_DEF, wb_rom.v,
+  wb_ic_mfifo.v, l1_i.v): index wider than needed; values in range; benign.
+- clint.v BLKSEQ: blocking temp `wt` -> nonblocking commit; intentional.
+- core.v SYNCASYNCNET rst: intentional async-assert / sync-deassert split
+  (clk-only rf process for $mem inference; documented in source).
+- BLKLOOPINIT (mmu.v, l1_i.v, l1_d.v): verilator-only complaint; delayed
+  assigns in for-loops are legal IEEE 1364-2005; iverilog accepts.
+
+Verified conforming this session:
+- CLINT map vs design.md sec.4: word idx = byte>>2 (0x4004->0x1001,
+  0x7000->0x1C00, 0xBFF8->0x2FFE) all match; 0x4004 overlap write updates
+  mtimecmp[63:32] AND stimecmp[31:0] (both), read returns mtimecmp[63:32]
+  -- exactly as documented; mtime read-only; cmp reset = all-1 (no pending).
+- wb_ic decode vs design.md map: ROM a[31:15]==0 (32K), DRAM a[31:22]==0x200
+  (4M), UART a[31:12]==0x10000 -- all match.
+- clock_gen divider ranges per specs/clock_gen.html: all three in range.
+
+F21. wb_sdram: integer `b` SHARED between comb process (line 265) and
+     clocked SEQ (line 351) -> multi-driven variable. yosys infers a $dff
+     for `b` (dead loop-end state) and emits 64 "multiple conflicting
+     drivers" warnings (32 bits x 2 driver pairs). Sim-safe (each loop
+     self-initializes; neither process reads the other's value), synth-
+     harmless (dead state removed) -- but bad style, log pollution, and a
+     hard error on stricter tools. FIX: SEQ gets its own `rb` loop var.
+     Verified: HEAD synth shows the same 64 warnings (pre-existing, not
+     from session-32 edits).
+
+F21b. plic.v: same shared-integer pattern -- `integer n` used by clocked
+     SEQ (reset + gateway loops) AND both comb loops (pendb, gt0/gt1) ->
+     yosys "drivers conflicting with a constant" warnings for \plic.\n.
+     FIX: per-process module-scope loop vars nr (SEQ), np (pendb), ne (eip).
+     Audited all other integer users (core i, mmu i/j/k1/k2, l1_i i, l1_d
+     i/j, 16550 fi, wb_ic_mfifo i, wb_rom i, wb_sdram b/s/k): each is used
+     in exactly one process (wb_sdram b/s confirmed via log: only \b had
+     warnings; SEQ reset loop renamed rb).
+
+Pre-existing benign synth warnings (unchanged by session-32 edits, 79 -> 11):
+- plic \arm/\ip + wb_sdram \sr_dat "replaced with list of registers": small
+  arrays; FF lists are the right implementation. NOTE: plic.v header claims
+  sync-reset writer preserves $mem inference -- yosys replaces anyway (full-
+  array per-cycle writes / async reads); comment slightly optimistic, outcome
+  correct. Doc nit only.
+- top.v:131 tri-state (sd_dq_io): board inout, documented. ABC chatter: fine.

@@ -18,6 +18,8 @@ CLINT, PLIC (16 sources, 2 contexts: M=0, S=1 — ratified PLIC spec has no U co
 ROM (boot), DRAM (sim: WB RAM; board: SDRAM via wb_sdram.v, notes 6a).
 
 Target: Lattice ECP5 LFE5U-25F (BG256) on Colorlight 5a-75b v8.2, 25 MHz sysclk.
+Board runs 20 MHz (clock_gen ki=5 fb=4 op=30, VCO 600): 25 MHz not timing-closed
+yet (review F19, session 32); SDRAM params @25 MHz become conservative at 20 MHz.
 Performance goal: synth/P&R closure >= 25 MHz (min), target 60 MHz, ideal 80 MHz.
 
 ## 2. Memory map (32-bit VA/PA, 4 KiB pages)

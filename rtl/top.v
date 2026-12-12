@@ -75,14 +75,18 @@ module top #(
         if (!(&por_cnt)) por_cnt <= por_cnt + 16'd1;
         key_sync <= {key_sync[1:0], key_i};
     end
-    wire rst = ~(&por_cnt) | ~key_sync[2];   // active-high, synced to clk_i
-    // POR holds ~2.6 ms > wb_sdram T_INIT (200 us, sec.6a); key held down
-    // keeps the whole SoC in reset (wb_sdram re-inits, refresh counters reset).
+    // clk_locked is 2FF-synced inside clock_gen; gating with it holds reset
+    // until the PLL output is stable (review F20; POR alone would be safe in
+    // practice since lock << POR, but this is strictly more robust).
+    wire rst = ~(&por_cnt) | ~key_sync[2] | ~clk_locked;  // active-high, synced
+    // POR holds ~3.3 ms (65536 cyc @20 MHz) > wb_sdram T_INIT (200 us, sec.6a);
+    // key held down keeps the whole SoC in reset (wb_sdram re-inits, refresh
+    // counters reset).
 
     // ------------------------------------------------------ heartbeat LED
     reg [24:0] hb = 25'd0;
     always @(posedge clk_i) hb <= hb + 25'd1;
-    assign led_o = ~hb[23];      // active low: ~1.49 Hz blink
+    assign led_o = ~hb[23];      // active low: ~1.19 Hz blink (@20 MHz)
     assign phy_rst_n = 1'b1;     // keep phy1 alive: it drives clk_i (P6)
 
     // ------------------------------------------------------------- SoC

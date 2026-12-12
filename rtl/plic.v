@@ -74,7 +74,10 @@ module plic (
     reg        arm  [0:15];
     reg [16:0] en   [0:1];
     reg [31:0] thr  [0:1];
-    integer    n;
+    // loop integers declared at module scope; each process below re-uses one
+    // ONLY if it is the sole writer (shared across processes makes yosys
+    // infer conflicting $dff drivers -- review F21).
+    integer    nr, np, ne;
 
     // claim/complete this cycle (one WB transfer/cycle: read XOR write)
     // claim selection: max(prio desc, tie -> low ID) among IP & en[c] &
@@ -113,10 +116,10 @@ module plic (
     // lists (no $mem). Reset held across >=2 rising edges in every TB.
     always @(posedge clk) begin
         if (rst) begin
-            for (n = 0; n < 16; n = n + 1) begin
-                prio[n] <= 32'h0;
-                ip[n]   <= 1'b0;
-                arm[n]  <= 1'b1;
+            for (nr = 0; nr < 16; nr = nr + 1) begin
+                prio[nr] <= 32'h0;
+                ip[nr]   <= 1'b0;
+                arm[nr]  <= 1'b1;
             end
             en[0]  <= 16'h0;
             en[1]  <= 16'h0;
@@ -126,11 +129,11 @@ module plic (
             // gateways: set on first assertion while armed (level latch);
             // claim clears (and disarms); complete re-arms (level re-latches
             // 1 cycle later if still asserted).
-            for (n = 0; n < 16; n = n + 1) begin
-                ip[n] <= (ip[n] | (arm[n] && IRQ[n + 1] && !ip[n])) &
-                         ~(claiming && (cid_c - 5'd1) == n[4:0]);
-                arm[n] <= (arm[n] & ~(claiming && (cid_c - 4'd1) == n[3:0])) |
-                          (completing && comp_ok && (comp_idx == n[4:0]));
+            for (nr = 0; nr < 16; nr = nr + 1) begin
+                ip[nr] <= (ip[nr] | (arm[nr] && IRQ[nr + 1] && !ip[nr])) &
+                         ~(claiming && (cid_c - 5'd1) == nr[4:0]);
+                arm[nr] <= (arm[nr] & ~(claiming && (cid_c - 4'd1) == nr[3:0])) |
+                          (completing && comp_ok && (comp_idx == nr[4:0]));
             end
             // register writes (reserved: read 0 / write ignored)
             if (STB_I && WE_I) begin
@@ -153,7 +156,7 @@ module plic (
     reg [16:0] pendb;
     always @(*) begin
         pendb = 17'h0;
-        for (n = 0; n < 16; n = n + 1) pendb[n + 1] = ip[n];
+        for (np = 0; np < 16; np = np + 1) pendb[np + 1] = ip[np];
     end
 
     reg [31:0] rdata_c;
@@ -188,9 +191,9 @@ module plic (
     always @(*) begin
         gt0 = 17'h0;
         gt1 = 17'h0;
-        for (n = 0; n < 16; n = n + 1) begin
-            gt0[n + 1] = ip[n] && en[0][n + 1] && (prio[n] > thr[0]);
-            gt1[n + 1] = ip[n] && en[1][n + 1] && (prio[n] > thr[1]);
+        for (ne = 0; ne < 16; ne = ne + 1) begin
+            gt0[ne + 1] = ip[ne] && en[0][ne + 1] && (prio[ne] > thr[0]);
+            gt1[ne + 1] = ip[ne] && en[1][ne + 1] && (prio[ne] > thr[1]);
         end
     end
     assign EIP[0] = |gt0;

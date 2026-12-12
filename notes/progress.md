@@ -1,5 +1,25 @@
 # progress
 
+## 2026-12-12 (session 32) - review: clockgen + lint triage (no RTL changes)
+- Baseline: lint + `make regress` 19/19 GREEN; tree clean, HEAD bb838e3.
+- New tools/clk_calc.py (rule 2): EHXPLLL freq check per specs/clock_gen.html.
+- F19 RESOLVED (user): keep 20 MHz -- 25 MHz not timing-closed (PNR_FREQ
+  default already 20). Docs/comments fixed: design.md sec.1 note, top.v POR
+  "~3.3 ms" + LED "~1.19 Hz" (@20 MHz). SDRAM params @25 MHz conservative
+  (safe) at 20 MHz.
+- F20 FIXED: rst |= ~clk_locked (2FF-synced in clock_gen); top.v comments
+  updated. Not covered by regress (top.v not simulated); make synth verifies.
+- F21 (synth audit): wb_sdram integer `b` shared comb+SEQ -> yosys 64
+  conflicting-driver warnings (pre-existing, confirmed on HEAD). FIXED:
+  SEQ uses own `rb`. plic.v: `integer n` shared SEQ+2 comb -> constant-
+  driver warnings. FIXED: per-process nr/np/ne (module scope, Verilog-2001
+  safe; in-block ints rejected by iverilog). All other integer users
+  audited single-process. Re-verify: synth (0 warnings) + regress GREEN.
+- Lint triage: all warnings benign/intentional (details in review.md sess-32
+  section). CLINT map + wb_ic decode re-verified conforming vs design.md.
+- Regression green noted: tests pass != correct (user reminder); review is
+  RTL-vs-spec driven.
+
 ## 2026-12-05 (session 31) - 16550 NS16550A rewrite: full pass
 - rtl/16550.v rewritten against opencores reference (see notes/uart_fix.md
   for map/deviations). tb_16550: 84 checks GREEN. Consumers updated:

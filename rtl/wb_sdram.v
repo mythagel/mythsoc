@@ -349,7 +349,8 @@ module wb_sdram #(
     // (async-reset writer processes fall back to register lists). The
     // board POR (~2.6 ms) dwarfs T_INIT anyway.
     always @(posedge clk) begin : SEQ
-        integer k;
+        integer k, rb;   // rb: own loop var -- `b` is shared with the comb
+        // process (yosys: 64 conflicting-driver warnings; review F21)
         if (rst) begin
             q0_v<=0; q0_we<=0; q0_sel<=0; q0_ad<=0; q0_dat<=0;
             q1_v<=0; q1_we<=0; q1_sel<=0; q1_ad<=0; q1_dat<=0;
@@ -360,9 +361,9 @@ module wb_sdram #(
             pa_v<=0; pa_due<=0; pa_we<=0; pa_sel<=0;
             col_ts<=16'hFFFF; col_is_wr<=0; ts_ref<=16'd0;
             ts_act_any<=16'hFFFF;
-            for (b=0; b<4; b=b+1) begin
-                ts_act[b]<=16'hFFFF; ts_pre[b]<=16'hFFFF; orow[b]<=0;
-                ts_rd[b]<=16'hFFFF; ts_rd_v[b]<=1'b0;
+            for (rb=0; rb<4; rb=rb+1) begin
+                ts_act[rb]<=16'hFFFF; ts_pre[rb]<=16'hFFFF; orow[rb]<=0;
+                ts_rd[rb]<=16'hFFFF; ts_rd_v[rb]<=1'b0;
             end
             for (k=0; k<NS; k=k+1) begin
                 sr_v[k]<=0; sr_rdy[k]<=0; sr_ad[k]<=0;
