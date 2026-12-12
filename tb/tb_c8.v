@@ -46,7 +46,7 @@ module tb_c8;
 
     core dut (
         .clk(clk), .rst(rst),
-        .meip(1'b0), .seip(1'b0),
+        .meip(1'b0), .seip(1'b0), .mtip(1'b0), .stip(1'b0),
         .m0_stb(m0_stb), .m0_sel(m0_sel), .m0_adr(m0_adr), .m0_we(m0_we),
         .m0_ack(m0_ack), .m0_dat(m0_dat),
         .m1_stb(m1_stb), .m1_sel(m1_sel), .m1_adr(m1_adr), .m1_we(m1_we),

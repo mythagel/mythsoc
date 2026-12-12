@@ -126,7 +126,7 @@ _start:
     ori   x29, x29, 0x55A
     csrw  mscratch, x29
     csrr  x28, mscratch         # must equal x29 pattern
-    csrr  x27, misa             # 0x40001100 (RO)
+    csrr  x27, misa             # 0x40141100 (RO)
     la    x24, m_hnd            # install handler BEFORE trapping tests
     csrw  mtvec, x24
     addi  x23, x0, 0            # M/S record slot counter

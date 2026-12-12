@@ -72,12 +72,17 @@ Notification: eip_m -> hart meip, eip_s -> hart seip (mip/sip bits), 1 bit each.
   0x0004  sstip[0] (bit 0 = hart 0; same bit format)   [extension]
   0x7000  mtip[0]  (bit 0 = hart 0; same bit format)
   0x4000  mtimecmp[0] low, 0x4004 high (64-bit)
-  0x4004+0x8=0x400C? -> stimecmp[0] low 0x400C? NO: standard: mtimecmp i at 0x4000+i*8,
-         stimecmp i at 0x4004+i*8. So: mtimecmp 0x4000/0x4004, stimecmp 0x4004/0x4008.
-         (Both 64-bit, little-endian lo/hi.)
+  0x4000  mtimecmp[0] lo/hi (0x4000/0x4004), stimecmp[0] lo/hi (0x4004/0x4008);
+          0x4004 overlaps: reads return mtimecmp hi; writes update BOTH
+          mtimecmp hi and stimecmp lo (CLINT-spec overlap, priv 5119 area).
+          (Both 64-bit, little-endian lo/hi.)
   0xBFF8  mtime low, 0xBFFC mtime high (64-bit free-running, +1 per clk cycle default;
           parameter MTIME_PERIOD (default 1))
 Interrupts to PLIC sources 3,2,7,6,11,10 per table above. All level-driven.
+Timer-compare levels also feed hart mip: ip_mtmr -> mip.MTIP(7), ip_stmr ->
+mip.STIP(5), read-only (F22). stimecmp exists ONLY as CLINT MMIO; core CSR
+0x14D/0x15D trap illegal (F23, Sstc not advertised). misa advertises S/U
+(F24): 0x40141100.
 
 ## 5. 16550 UART (base 0x1000_0000), NS16550A-compatible (session 31 rewrite)
 
@@ -207,8 +212,10 @@ Hazard control:
   - regfile: 3 read (ID) + 2 write (MA, WB).
   - branches not predicted; flush younger (IF/ID/EX) on MA resolution.
 Interrupts/traps (checked at MA, commit boundary, in-order):
-  traps from current instr: instruction page fault (2), illegal (1),
-    misaligned (0), load page fault (4), store page fault (6), ecall (8/9/11), ebreak (3).
+  traps from current instr: instruction page fault (12), illegal (2),
+    load misaligned (4), store misaligned (6), load page fault (13),
+    store page fault (15), ecall (8/9/11), ebreak (3).  [RTL verified; earlier
+    doc numbers 2/4/6 were wrong — priv spec exception cause table.]
   mtval: page fault VA / illegal instr / ecall? (mtval=VA for pf, =instr for illegal? no:
   mtval: instruction pf=VA; illegal=0; misaligned=VA; load pf=VA; store pf=VA; ecall=instr; ebreak=VA).
   (Per priv spec: load/store/instr page fault -> VA; misaligned -> VA; illegal -> 0? ->

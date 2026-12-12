@@ -101,7 +101,7 @@ mret (xepc/xie/xpp/mode per spec); delegation medeleg→S (scause/sepc/stval).
 mtval encoding (priv 3.1.16): page-fault/misaligned/access-fault on fetch/load/store
 → faulting VA; EBREAK → 0 or VA (pick VA, redundant with epc); illegal → 0 (instr-bits
 optional, skip for v1); ecall/other → 0.
-Reset (priv 3.4): mode=M; mstatus.MIE=MPRV=MBE=0; misa=0x40001100 (tools/misa.py);
+Reset (priv 3.4): mode=M; mstatus.MIE=MPRV=MBE=0; misa=0x40141100 (tools/misa.py I M S U);
 PC=reset vector (0x0000_0000 ROM); mcause=0; other state 0 (determinism).
 Spec: priv Ch.2 (CSR), Ch.3.1 (mstatus/mtvec/mcause/mtval), Ch.12.1 (s*), Ch.3.4 (reset);
 unpriv Ch.2 (CSR instrs); cause codes = priv Table 16/37 (see tools/extract_tables.py).
@@ -147,7 +147,7 @@ asm helper (C UB => LLVM folds; objdump-verified).
 ## Verify before/during (spec, not memory)
 - mtvec MODE handling: implement MODE=0 direct only; confirm reserved/illegal
   behavior for MODE=1 writes (design.md §7 says MODE=0 only).
-- misa: implement as RO 0x40001100 (or WARL); confirm reset = maximal (3.1.1/3.4).
+- misa: implement as RO 0x40141100 (I M S U advertised; F24); confirm reset = maximal (3.1.1/3.4).
 - CSR reset values beyond 3.4 (e.g. mtvec/mepc/mcause) → "all other hart state
   UNSPECIFIED" → zero for determinism; document.
 - Counter CSRs (mcycle/minstret/cycle/instret): optional; if implemented, wire

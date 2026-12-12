@@ -36,7 +36,7 @@ module tb_core;
 
     core dut (
         .clk(clk), .rst(rst),
-        .meip(meip), .seip(seip),
+        .meip(meip), .seip(seip), .mtip(1'b0), .stip(1'b0),
         .m0_stb(m0_stb), .m0_sel(m0_sel), .m0_adr(m0_adr), .m0_we(m0_we),
         .m0_ack(m0_ack), .m0_dat(m0_dat),
         .m1_stb(m1_stb), .m1_sel(m1_sel), .m1_adr(m1_adr), .m1_we(m1_we),
@@ -194,7 +194,7 @@ module tb_core;
         if (dram[84] !== 32'h0000000B) err("C5-ecall-m");         else ok("C5-ecall-m");
         if (dram[88] !== 32'h00000023) err("C5-deleg-ebreak-s");  else ok("C5-deleg-ebreak-s");
         if (dram[92] !== 32'h00000009) err("C5-ecall-s-to-m");    else ok("C5-ecall-s-to-m");
-        if (dut.rf[17] !== 32'h40001100) err("C5-misa");          else ok("C5-misa");
+        if (dut.rf[17] !== 32'h40141100) err("C5-misa");          else ok("C5-misa");
         if (dut.rf[16] !== 32'h007ff55a) err("C5-mscratch-rw");   else ok("C5-mscratch-rw");
         if (dut.rf[23] !== exp[23]) err("C6-slot-count");     else ok("C6-slot-count");
         if (dram[96] !== 32'h8000_000B) err("C6-m-int-cause");   else ok("C6-m-int-cause");

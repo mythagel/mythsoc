@@ -51,7 +51,7 @@ def run(words, start_pc, verbose=False, arm_m=-1, arm_s=-1, pt=None, maxn=10000)
     P = {'priv': 3, 'mstatus': 0, 'medeleg': 0, 'mideleg': 0, 'mie': 0,
          'mtvec': 0, 'mscratch': 0, 'mepc': 0, 'mcause': 0, 'mtval': 0,
          'stvec': 0, 'sscratch': 0, 'sepc': 0, 'scause': 0, 'stval': 0,
-         'satp': 0, 'stimecmp': 0xFFFFFFFF, 'ssip': 0}
+         'satp': 0, 'ssip': 0}
     MMSK, SMSK = 0x000e19aa, 0x000c0122      # WPRI bit9 RO0 (review F8)
     DELEGS, DELEGW, MIEM = 0x0000b7ff, 0x00000222, 0x00000aaa
     pc = start_pc
@@ -59,7 +59,7 @@ def run(words, start_pc, verbose=False, arm_m=-1, arm_s=-1, pt=None, maxn=10000)
 
     def csr_read(a):
         m = P['mstatus']
-        return {0x300: m & MMSK, 0x301: 0x40001100, 0x302: P['medeleg'],
+        return {0x300: m & MMSK, 0x301: 0x40141100, 0x302: P['medeleg'],
                 0x303: P['mideleg'], 0x304: P['mie'] & MIEM, 0x305: P['mtvec'],
                 0x340: P['mscratch'], 0x341: P['mepc'], 0x342: P['mcause'],
                 0x343: P['mtval'],
@@ -68,7 +68,7 @@ def run(words, start_pc, verbose=False, arm_m=-1, arm_s=-1, pt=None, maxn=10000)
                 0x105: P['stvec'], 0x140: P['sscratch'], 0x141: P['sepc'],
                 0x142: P['scause'], 0x143: P['stval'],
                 0x144: mip_now() & P['mideleg'],
-                0x14D: P['stimecmp'], 0x15D: 0, 0x180: P['satp']}.get(a, None)
+                0x180: P['satp']}.get(a, None)
 
     def csr_write(a, v):
         if a in (0x301, 0xF11, 0xF12, 0xF13, 0xF14, 0xF15) or (a >> 10) == 3:
@@ -95,7 +95,6 @@ def run(words, start_pc, verbose=False, arm_m=-1, arm_s=-1, pt=None, maxn=10000)
         elif a == 0x142: P['scause'] = v
         elif a == 0x143: P['stval'] = v
         elif a == 0x144: P['ssip'] = (P['ssip'] & ~(P['mideleg'] >> 1 & 1)) | ((v >> 1) & P['mideleg'] >> 1 & 1)
-        elif a in (0x14D, 0x15D): P['stimecmp'] = v if a == 0x14D else P['stimecmp']
         elif a == 0x180: P['satp'] = v & ~0x300000
 
     def trap(cause, tval):

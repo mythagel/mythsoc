@@ -83,7 +83,7 @@ module soc #(
           .TLB_L1W(TLB_L1W), .TLB_L2W(TLB_L2W),
           .TLB_L1S(TLB_L1S), .TLB_L2S(TLB_L2S)) core0 (
         .clk(clk), .rst(rst),
-        .meip(meip), .seip(seip),
+        .meip(meip), .seip(seip), .mtip(clint_ip[3]), .stip(clint_ip[2]),
         .m0_stb(m0_stb), .m0_sel(m0_sel), .m0_adr(m0_adr), .m0_we(m0_we),
         .m0_ack(m0_ack), .m0_dat(m0_dat),
         .m1_stb(m1_stb), .m1_sel(m1_sel), .m1_adr(m1_adr), .m1_we(m1_we),

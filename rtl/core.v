@@ -31,8 +31,9 @@ module core #(
     parameter integer TLB_L2S = 32      // TLB L2 sets (synth variant 8)
 ) (
     input clk, rst,
-    // interrupt pending (C6; unused now)
-    input meip, seip,
+    // interrupt pending (C6): meip/seip = PLIC EIP pins; mtip/stip = CLINT
+    // timer compare signals -> mip MTIP/STIP read-only (priv 5114/5154). F22.
+    input meip, seip, mtip, stip,
     // WB B4 master m0: instruction fetch (read-only, from l1_i)
     output       m0_stb,
     output [3:0] m0_sel,
@@ -80,12 +81,14 @@ module core #(
     reg  [31:0] mtvec, mepc, mcause, mtval;
     reg  [31:0] mscratch_r;
     reg  [31:0] stvec, sscratch, sepc, scause, stval, satp_r;
-    reg  [31:0] stimecmp_r;
+    // stimecmp CSR removed (F23): the register lives in CLINT MMIO; core
+    // reflects it via the stip input -> mip.STIP read-only (priv 5154).
     reg         ssip_r;
-    // mip: MEIP11/SEIP9 = pins (PLIC), SSIP1 = software-writable, others C6
-    wire [31:0] mip_r = (meip ? 32'h800 : 32'h0) | (seip ? 32'h200 : 32'h0)
+    // mip: MEIP11/SEIP9 = PLIC pins, SSIP1 = writable, MTIP7/STIP5 = CLINT
+    // timer compare (read-only; priv 5114/5154). F22.
+    wire [31:0] mip_r = (meip ? 32'h800 : 32'h0) | (seip ? 32'h200 : 32'h0) | (mtip ? 32'h80 : 32'h0) | (stip ? 32'h20 : 32'h0)
                       | (ssip_r ? 32'h2 : 32'h0);
-    localparam [31:0] MISA_VAL = 32'h40001100;   // tools/misa.py: RV32IM
+    localparam [31:0] MISA_VAL = 32'h40141100;   // tools/misa.py: RV32IMSU
     // bit 9 (SPV) excluded: H-extension field, WPRI here, and "implementations
     // that do not furnish these fields must make them read-only zero"
     // (priv 2.3.1 WPRI) -- review F8.
@@ -1020,8 +1023,7 @@ module core #(
             12'h142: begin csr_rdata = scause; csr_known = 1; end
             12'h143: begin csr_rdata = stval; csr_known = 1; end
             12'h144: begin csr_rdata = mip_r & mideleg; csr_known = 1; end
-            12'h14D: begin csr_rdata = stimecmp_r; csr_known = 1; end
-            12'h15D: begin csr_rdata = 32'h0; csr_known = 1; end   // stimecmph (32-bit only)
+            // 12'h14D/15D (stimecmp) removed F23: Sstc not advertised -> illegal.
             12'h180: begin csr_rdata = satp_r; csr_known = 1; end
             12'hF11, 12'hF12, 12'hF13, 12'hF14, 12'hF15:
                      begin csr_rdata = 32'h0; csr_known = 1; csr_ro = 1; end
@@ -1212,7 +1214,7 @@ module core #(
             mie <= 32'h0; mtvec <= 32'h0; mscratch_r <= 32'h0; mepc <= 32'h0;
             mcause <= 32'h0; mtval <= 32'h0; stvec <= 32'h0; sscratch <= 32'h0;
             sepc <= 32'h0; scause <= 32'h0; stval <= 32'h0; satp_r <= 32'h0;
-            stimecmp_r <= 32'hFFFF_FFFF; ssip_r <= 1'b0;
+            ssip_r <= 1'b0;
         end else begin
             // --- CSR write commit (MA, non-trapping) ---
             if (csr_wr_attempt && !csr_illegal) begin
@@ -1237,7 +1239,6 @@ module core #(
                     12'h143: stval   <= csr_wv;
                     12'h144: ssip_r  <= (ssip_r & ~mideleg[1])
                                       | (csr_wv[1] & mideleg[1]); // sip.SSIP writable when delegated (F10)
-                    12'h14D: stimecmp_r <= csr_wv;
                     12'h180: satp_r  <= csr_wv & 32'hFFCFFFFF; // PPN[21:20] WARL 0: 32-bit PA space (F12; mask=tools ~(3<<20))
                     default: ;
                 endcase

@@ -994,3 +994,31 @@
 
 ## next
 - rtl/16550.v + tb, rtl/clint.v + tb, rtl/plic.v + tb  (THIS TURN if possible)
+
+## 2026-12-12 (session 33) - design-level sanity: duplicate state + mip wiring
+- Re-read notes (review/progress) to sync. HEAD 17cd96e, tree clean.
+- CLK_HZ 20-vs-25 thread CLOSED: parametric CLK_FREQ safe; vh @25 TB-only; no bug.
+- soc.v: single core/MMU, no duplicate instances; WB m0/m1/m2; clint_ip->PLIC only.
+- F22 FOUND (design): hart mip lacks MTIP/STIP; timers only via PLIC src6/7->SEIP/MEIP.
+  Spec priv 5114/5152 require read-only STIP/MTIP in mip reflecting compares.
+  mie MTIE/STIE dead. emu mirrors (pins). Fix needs core ports + emu timer bits.
+- F23 FOUND (design): CSR stimecmp (0x14D) independent dead state vs clint MMIO
+  stimecmp; Sstc says same register. Two sources of truth. Untested (TB/emu dead).
+- F24 (minor): misa lacks S/U though S/U modes implemented.
+- design.md sec.7 trap causes CORRECTED (12/13/15 pf, 2 illegal, 4/6 misaligned).
+- No RTL changes this session (findings pending user decision on fix options).
+
+## 2026-12-12 (session 33b) - F22/F23/F24 IMPLEMENTED ("Fix all")
+- F22: core.v +mtip/+stip ports; mip_r |= mtip<<7|stip<<5 (read-only).
+  soc.v: clint ip_mtmr(clint_ip[3])->mtip, ip_stmr(clint_ip[2])->stip.
+  tb_core/tb_c8 tie 0 (no clint in core-only TBs). PLIC src 6/7 kept.
+  Neutral: no test enables STIE/MTIE (t03 mie=0xA00; t04/t05/t07 mie=0).
+- F23 (option b): core CSR 0x14D/0x15D removed (read/write/reset); accesses trap
+  illegal. stimecmp = CLINT MMIO only; hart sees compare via stip->mip.STIP RO
+  (priv 5154). emu32: P['stimecmp'] + both case lines removed.
+- F24: MISA_VAL 0x40141100 (tools/misa.py I M S U verified) in core.v; emu 0x301;
+  tb_core.v C5-misa literal; tb_core.S comment. exp[17] regenerated via make.
+- emu mip_now() unchanged (pins-only, core-only TBs tie mtip/stip 0): no desync.
+- make regress 19/19 GREEN (core 54 checks); make synth clean (pre-existing warnings).
+- notes updated: review.md F22-F24 marked FIXED; design.md sec.4 overlap text
+  cleaned (was self-contradictory draft) + mip/misa notes; core.md misa lines.
